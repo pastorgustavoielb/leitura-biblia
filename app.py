@@ -175,6 +175,18 @@ def aba_notas(email):
 
 
 st.title("📖 Leitura da Bíblia")
+def segredos_faltando():
+    auth = ("redirect_uri", "cookie_secret", "client_id", "client_secret", "server_metadata_url")
+    try:
+        faltam = [k for k in ("SUPABASE_URL", "SUPABASE_SECRET_KEY") if k not in st.secrets]
+        return faltam + [f"[auth] {k}" for k in auth if k not in st.secrets.get("auth", {})]
+    except FileNotFoundError:  # nenhum segredo cadastrado
+        return ["todos"]
+
+
+if faltam := segredos_faltando():
+    st.warning(f"O app ainda não foi configurado. Falta em Settings > Secrets: {', '.join(faltam)}.")
+    st.stop()
 if not st.user.is_logged_in:
     st.button("Entrar com Google", type="primary", on_click=st.login)
     st.stop()
