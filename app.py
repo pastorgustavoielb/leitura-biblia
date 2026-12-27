@@ -376,7 +376,7 @@ def buscar_texto():
 
 
 API_BIBLE = "https://rest.api.bible/v1"
-PREFERIDAS = ["NAA", "NTLH", "ARA"]
+PREFERIDAS = ["NAA", "NTLH", "NVI"]
 # FUMS: contagem de leituras que os termos da API.Bible exigem de todo site.
 FUMS = st.components.v2.component(
     "fums",
