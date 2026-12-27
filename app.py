@@ -26,15 +26,17 @@ for grupo, lista in GRUPOS.items():
 TOTAL = sum(t for _, t, _ in LIVROS.values())
 CORES = {"amarelo": "🟡", "verde": "🟢", "azul": "🔵", "rosa": "🩷"}
 # Estante: 4 prateleiras; cada seção é (rótulo, primeiro livro, último livro, cor da lombada).
-ESTANTE = [
-    [("Pentateuco", 1, 5, "#6b3410"), ("Históricos", 6, 17, "#4a443c"), ("Poéticos", 18, 22, "#8c1c13")],
-    [("Profetas maiores", 23, 27, "#17468f"), ("Profetas menores", 28, 39, "#17700f")],
-    [("Evangelhos", 40, 43, "#8f2318"), ("Atos", 44, 44, "#5b14a8"), ("Cartas de Paulo", 45, 57, "#5c4d06")],
-    [("Outras cartas", 58, 65, "#0d5470"), ("Profecia", 66, 66, "#a81f0a")],
+ESTANTE = [  # cores simbólicas, escolhidas pelo tipo de escrita
+    [("Pentateuco", 1, 5, "#47687f"), ("Históricos", 6, 17, "#7a4a24"), ("Poéticos", 18, 22, "#a87b0c")],
+    [("Profetas maiores", 23, 27, "#54167f"), ("Profetas menores", 28, 39, "#9c74c4")],
+    [("Evangelhos", 40, 43, "#7b1427"), ("Atos", 44, 44, "#d4570f"), ("Cartas de Paulo", 45, 57, "#1f5430")],
+    [("Outras cartas", 58, 65, "#a4cc7e"), ("Profecia", 66, 66, "#fdf6dd")],
 ]
+CLARAS = {"#a4cc7e", "#fdf6dd"}  # pedem letra escura
 APELIDOS = {22: "Cânticos"}  # nomes que não cabem na lombada
 # Desenho fixo em SVG: fica igual no computador e no celular, só muda a escala.
-LARGURA, LIVRO_L, LIVRO_A, ANDAR = 460, 17, 108, 156
+LARGURA, LIVRO_L, LIVRO_A, ANDAR = 460, 17, 108, 155
+MOLDURA, FUNDO = 18, 12  # espessura da moldura e profundidade do nicho
 TODA, ABA_LEITURA = "Toda a Bíblia", ":material/menu_book: Leitura"
 SITUACOES = ["Todos", "Em andamento", "Não iniciados", "Concluídos"]
 # Componente próprio: o desenho precisa avisar o app qual livro foi tocado.
@@ -98,7 +100,8 @@ DEFS = ("<defs>"
         + degrade("tampo", [(0, "#7a4d24", 1), (1, "#e2b16d", 1)], True)
         + degrade("coluna", [(0, "#6f431d", 1), (.3, "#edc283", 1), (.65, "#c88f4c", 1), (1, "#6f431d", 1)])
         + degrade("fundo", [(0, "#4a2b14", 1), (.35, "#8d5d36", 1), (1, "#a9764a", 1)], True)
-        + degrade("canto", [(0, "#000", .55), (.12, "#000", 0), (.88, "#000", 0), (1, "#000", .55)])
+        + degrade("sombra", [(0, "#000", .6), (1, "#000", 0)], True)
+        + degrade("contato", [(0, "#000", 0), (1, "#000", .45)], True)
         + degrade("volume", [(0, "#000", .55), (.12, "#000", .12), (.34, "#fff", .3), (.55, "#fff", .02), (.82, "#000", .15), (1, "#000", .55)])
         + textura("veio", "0.012 0.22", 2.4) + textura("veio_v", "0.22 0.012", 2.4) + textura("couro", "0.7", 1.7)
         + "</defs>")
@@ -170,6 +173,16 @@ def madeira(x, y, larg, alt, cor, veio="veio"):
     return caixa(x, y, larg, alt, cor) + caixa(x, y, larg, alt, "#000", f'filter="url(#{veio})"')
 
 
+def face(pontos, cor, extra=""):
+    pontos = " ".join(f"{x:g},{y:g}" for x, y in pontos)
+    return f'<polygon points="{pontos}" fill="{cor}" {extra}/>'
+
+
+def peca(pontos, cor, veio="veio"):
+    """Tábua com os cantos cortados em qualquer ângulo, com veios."""
+    return face(pontos, cor) + face(pontos, "#000", f'filter="url(#{veio})"')
+
+
 def lombada(n, x, base, feitos):
     nome, total, _ = LIVROS[n]
     lido = feitos[n] == total
@@ -185,59 +198,79 @@ def lombada(n, x, base, feitos):
     dica = f"{nome}: {feitos[n]} de {total} capítulos"
     svg = (f'<g class="{"livro lido" if lido else "livro"}" data-livro="{n}" tabindex="0" role="button" '
            f'aria-label="{dica}"><title>{dica}</title>')
-    # sombra no fundo da estante, topo (capa e miolo) e lombada
-    svg += caixa(x + 3, y - 4, larg + 1, alt + 4, "#000", 'opacity=".22"')
-    topo = lambda recuo, fundo: f"{x + recuo:g},{y:g} {x + recuo + 4:g},{y - fundo:g} {x + larg - recuo + 4:g},{y - fundo:g} {x + larg - recuo:g},{y:g}"
-    svg += f'<polygon points="{topo(0, 8)}" fill="{cor}" stroke="#2a1708" stroke-width=".5"/>'
-    svg += f'<polygon points="{topo(1.6, 6.5)}" fill="#f4ead2"/>'
+    # sombra discreta ao lado e no apoio; o topo inclina para o centro (perspectiva de um ponto)
+    svg += caixa(x + 1.5, y + 3, larg + 1.5, alt - 3, "#000", 'opacity=".22"')
+    svg += caixa(x - 1, base - 4, larg + 3, 6, "url(#contato)")
+    inclina = (LARGURA / 2 - cx) / (LARGURA / 2) * 3.5
+
+    def topo(recuo, fundo):
+        return [(x + recuo, y), (x + recuo + inclina, y - fundo), (x + larg - recuo + inclina, y - fundo), (x + larg - recuo, y)]
+
+    svg += face(topo(0, 5), cor, 'stroke="#2a1708" stroke-width=".4"') + face(topo(1.4, 4), "#f4ead2")
     canto = 'rx="2.5"'
     # a cor do grupo sobe (ou avança, no livro deitado) conforme os capítulos lidos
     parte = max(feitos[n] / total, .04) if feitos[n] else 0
     cheio = (x, y, larg * parte, alt) if deitado else (x, base - alt * parte, larg, alt * parte)
     svg += caixa(x, y, larg, alt, "#d8c6a5", canto)
     if parte:
-        svg += caixa(*cheio, cor_grupo, canto + ' class="cheio"') + caixa(*cheio, "#000", canto + ' filter="url(#couro)"')
+        svg += caixa(*cheio, cor_grupo, canto + ' class="cheio"')
+        if n != 66:
+            svg += caixa(*cheio, "#000", canto + ' filter="url(#couro)"')
     svg += caixa(x, y, larg, alt, "url(#volume)", canto + ' stroke="#1d0f05" stroke-width=".5"')
     if lido and not deitado:  # filetes dourados
         for fy in (y + 4, y + 7, base - 9, base - 6):
-            svg += caixa(x + .5, fy, larg - 1, 1.1, "#f1d183", 'opacity=".9"')
+            svg += caixa(x + .5, fy, larg - 1, 1.1, "#5b4310" if cor_grupo in CLARAS else "#f1d183", 'opacity=".9"')
     def nome_na_lombada(tinta, contorno):
         return (f'<text x="{cx:g}" y="{cy:g}" fill="{tinta}" stroke="{contorno}" stroke-width="1.6" paint-order="stroke" '
                 f'font-size="9.6" font-weight="700" text-anchor="middle" dominant-baseline="central"{gira}{aperta}>{rotulo}</text>')
 
+    if n == 66 and parte:  # marfim com dourado, para se distinguir do livro ainda não lido
+        cx0, cy0, cl, ca = cheio
+        svg += caixa(cx0 + 1, cy0 + 1, cl - 2, ca - 2, "none", 'stroke="#c89b1d" stroke-width="2" rx="2"')
     svg += nome_na_lombada("#3d2a17", "#efe2c6")
     if parte:  # sobre a parte colorida, o nome fica claro
-        svg += f'<clipPath id="c{n}">{caixa(*cheio, "#000")}</clipPath><g clip-path="url(#c{n})">{nome_na_lombada("#fff3d6", "#1d0f05")}</g>'
+        svg += f'<clipPath id="c{n}">{caixa(*cheio, "#000")}</clipPath><g clip-path="url(#c{n})">{nome_na_lombada(*(("#241705", "none") if cor_grupo in CLARAS else ("#fff3d6", "#1d0f05")))}</g>'
     return svg + "</g>"
 
 
 def estante(feitos):
-    altura = ANDAR * len(ESTANTE) + 34
+    m, f, direita = MOLDURA, FUNDO, LARGURA - MOLDURA
+    altura = m + ANDAR * len(ESTANTE) + m
     prontos = sum(feitos[n] == LIVROS[n][1] for n in LIVROS)
     svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {LARGURA} {altura}" role="group" '
            f'aria-label="Estante: {prontos} de 66 livros concluídos" '
-           'style="display:block;width:100%;max-width:640px;margin:auto;font-family:Georgia,Gelasio,serif;'
-           'filter:drop-shadow(0 8px 10px rgba(60,35,10,.35))">')
-    svg += DEFS + madeira(16, 16, LARGURA - 32, altura - 32, "url(#fundo)", "veio_v")
+           'style="display:block;width:100%;max-width:640px;margin:auto;font-family:Georgia,Gelasio,serif">') + DEFS
     for andar, secoes in enumerate(ESTANTE):
-        base = 16 + andar * ANDAR + LIVRO_A + 16  # onde os livros se apoiam
+        alto = m + andar * ANDAR
+        base = alto + 126  # onde os livros se apoiam
+        atras, frente, teto = base - 7, base + 5, alto + 8
+        # nicho: fundo, teto, paredes e piso se encontram nas mesmas quinas
+        svg += madeira(m, alto, direita - m, frente - alto, "url(#fundo)", "veio_v")
+        svg += face([(m, alto), (direita, alto), (direita - f, teto), (m + f, teto)], "#000", 'opacity=".5"')
+        for borda, dentro in ((m, m + f), (direita, direita - f)):
+            parede = [(borda, alto), (dentro, teto), (dentro, atras), (borda, frente)]
+            svg += peca(parede, "#8a5a33", "veio_v") + face(parede, "#000", 'opacity=".22"')
+        svg += caixa(m + f, teto, direita - m - 2 * f, 22, "url(#sombra)")
+        svg += peca([(m, frente), (m + f, atras), (direita - f, atras), (direita, frente)], "url(#tampo)")
+        svg += madeira(m, frente, direita - m, alto + ANDAR - frente, "url(#frente)")
         larguras = [100 if de == 66 else (ate - de + 1) * LIVRO_L for _, de, ate, _ in secoes]
-        vao = (LARGURA - 44 - sum(larguras)) / (len(secoes) + 1)
-        svg += f'<polygon points="16,{base + 6} 30,{base - 10} {LARGURA - 30},{base - 10} {LARGURA - 16},{base + 6}" fill="url(#tampo)"/>'
-        svg += madeira(16, base + 4, LARGURA - 32, 21, "url(#frente)")
-        svg += caixa(16, base + 25, LARGURA - 32, 7, "#000", 'opacity=".35"')
-        x = 22 + vao
+        vao = (LARGURA - 2 * (m + f) - sum(larguras)) / (len(secoes) + 1)
+        x = m + f + vao
         for (rotulo, de, ate, _), larg in zip(secoes, larguras):
             for i, n in enumerate(range(de, ate + 1)):
                 svg += lombada(n, x + i * LIVRO_L, base, feitos)
-            svg += (f'<text x="{x + larg / 2:g}" y="{base + 18:g}" fill="#241306" stroke="#f3cd8e" stroke-width="2" '
+            svg += (f'<text x="{x + larg / 2:g}" y="{base + 21:g}" fill="#241306" stroke="#f3cd8e" stroke-width="2" '
                     f'paint-order="stroke" font-size="10.5" font-weight="800" text-anchor="middle">{rotulo.upper()}</text>')
             x += larg + vao
-    svg += caixa(16, 16, LARGURA - 32, altura - 32, "url(#canto)", 'pointer-events="none"')
-    # moldura
-    for x in (0, LARGURA - 18):
-        svg += madeira(x, 8, 18, altura - 8, "url(#coluna)", "veio_v")
-    svg += madeira(0, 0, LARGURA, 18, "url(#frente)") + madeira(0, altura - 18, LARGURA, 18, "url(#frente)")
+    # moldura em meia-esquadria: quatro peças que se encontram a 45 graus
+    w, h = LARGURA, altura
+    svg += peca([(0, 0), (w, 0), (direita, m), (m, m)], "url(#frente)")
+    svg += peca([(m, h - m), (direita, h - m), (w, h), (0, h)], "url(#frente)")
+    svg += peca([(0, 0), (m, m), (m, h - m), (0, h)], "url(#coluna)", "veio_v")
+    svg += peca([(w, 0), (w, h), (direita, h - m), (direita, m)], "url(#coluna)", "veio_v")
+    for a, b in (((0, 0), (m, m)), ((w, 0), (direita, m)), ((0, h), (m, h - m)), ((w, h), (direita, h - m))):
+        svg += f'<path d="M{a[0]} {a[1]}L{b[0]} {b[1]}" stroke="#4a2b14" stroke-width=".8"/>'
+    svg += caixa(m, m, direita - m, h - 2 * m, "none", 'stroke="#4a2b14" stroke-width="1.2" pointer-events="none"')
     return svg + "</svg>"
 
 
