@@ -24,7 +24,7 @@ for grupo, lista in GRUPOS.items():
         LIVROS[len(LIVROS) + 1] = (nome, int(total), sigla)
         DO_GRUPO.setdefault(grupo, []).append(len(LIVROS))
 TOTAL = sum(t for _, t, _ in LIVROS.values())
-CORES = {"amarelo": "🟨", "verde": "🟩", "azul": "🟦", "rosa": "🟪"}
+CORES = {"amarelo": "🟡", "verde": "🟢", "azul": "🔵", "rosa": "🩷"}
 # Estante: 4 prateleiras; cada seção é (rótulo, primeiro livro, último livro, cor da lombada).
 ESTANTE = [
     [("Pentateuco", 1, 5, "#6b3410"), ("Históricos", 6, 17, "#4a443c"), ("Poéticos", 18, 22, "#8c1c13")],
@@ -35,7 +35,7 @@ ESTANTE = [
 APELIDOS = {22: "Cânticos"}  # nomes que não cabem na lombada
 # Desenho fixo em SVG: fica igual no computador e no celular, só muda a escala.
 LARGURA, LIVRO_L, LIVRO_A, ANDAR = 460, 17, 108, 156
-TODA, ABA_LEITURA = "Toda a Bíblia", "✅ Leitura"
+TODA, ABA_LEITURA = "Toda a Bíblia", ":material/menu_book: Leitura"
 SITUACOES = ["Todos", "Em andamento", "Não iniciados", "Concluídos"]
 # Componente próprio: o desenho precisa avisar o app qual livro foi tocado.
 ESTANTE_CLICAVEL = st.components.v2.component(
@@ -53,6 +53,31 @@ ESTANTE_CLICAVEL = st.components.v2.component(
       caixa.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); abrir(e); } };
     }""",
 )
+
+
+# Cores e serifa da identidade "Carrossel Pastor"; menu e ícones no estilo do app Bíblia da YouVersion.
+ESTILO = """<style>
+h1.capa{text-align:center;font:700 40px/1.2 Georgia,Gelasio,serif !important;padding:0 !important}
+h1.capa::after, [data-testid="stHeading"] h3::after{content:"";display:block;width:64px;height:3px;background:#B99470;margin:10px auto 0}
+[data-testid="stHeading"] h3{text-align:center}
+[class*="st-key-verso"] *, [class*="st-key-f_texto"] textarea{font-family:Georgia,Gelasio,serif !important;font-size:1.1rem !important;font-style:italic}
+[data-testid="stBaseButton-pillsActive"]{background:#6B4A32 !important;border-color:#6B4A32 !important}
+[data-testid="stBaseButton-pillsActive"] *{color:#F5F1E8 !important}
+/* abas viram menu: lateral no computador, embaixo no celular */
+[role="tablist"]{position:fixed !important;z-index:999990;left:0;top:0;bottom:0;width:92px;flex-direction:column !important;justify-content:flex-start;gap:10px !important;padding:72px 8px 0;background:#EFE7D8;border-right:1px solid #E6D5B8}
+[role="tablist"] [role="tab"]{height:auto !important;padding:8px 0 !important;margin:0 !important;justify-content:center;border-radius:14px}
+[role="tablist"] [role="tab"][aria-selected="true"]{background:#E6D5B8}
+[role="tab"] p{display:flex;flex-direction:column;align-items:center;gap:3px;font-size:11px !important;font-weight:700;color:#1F1A17}
+[role="tab"] p span{font-size:26px !important}
+[role="tab"] > div:not([data-testid="stMarkdownContainer"]){display:none}
+@media (max-width:800px){
+  [role="tablist"]{top:auto;right:0;width:auto;flex-direction:row !important;border-right:0;border-top:1px solid #E6D5B8;padding:6px 22% 8px 6px}
+  [role="tablist"] [role="tab"]{flex:1}
+  [data-testid="stMainBlockContainer"]{padding-bottom:110px !important}
+  h1.capa{font-size:32px !important}
+}
+@media (min-width:801px) and (max-width:950px){ [data-testid="stMainBlockContainer"]{padding-left:108px !important} }
+</style>"""
 
 
 def degrade(nome, cores, vertical=False):
@@ -79,7 +104,7 @@ DEFS = ("<defs>"
         + "</defs>")
 CAMPOS = ("livro", "capitulo", "versiculos", "texto", "nota", "cor")
 
-st.set_page_config(page_title="Leitura da Bíblia", page_icon="📖", layout="centered")
+st.set_page_config(page_title="Leitura da Bíblia", page_icon=":material/menu_book:", layout="centered")
 
 
 @st.cache_resource
@@ -180,7 +205,7 @@ def estante(feitos):
     prontos = sum(feitos[n] == LIVROS[n][1] for n in LIVROS)
     svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {LARGURA} {altura}" role="group" '
            f'aria-label="Estante: {prontos} de 66 livros concluídos" '
-           'style="display:block;width:100%;max-width:640px;margin:auto;font-family:Inter,Arial,sans-serif;'
+           'style="display:block;width:100%;max-width:640px;margin:auto;font-family:Georgia,Gelasio,serif;'
            'filter:drop-shadow(0 8px 10px rgba(60,35,10,.35))">')
     svg += DEFS + madeira(16, 16, LARGURA - 32, altura - 32, "url(#fundo)", "veio_v")
     for andar, secoes in enumerate(ESTANTE):
@@ -244,13 +269,13 @@ def lista_de_livros(email):
     s = st.session_state
     if livro := s.get("foco"):
         nome, total, _ = LIVROS[livro]
-        st.button("← Ver todos os livros", on_click=ver_todos)
+        st.button("Ver todos os livros", icon=":material/arrow_back:", on_click=ver_todos)
         st.subheader(nome)
         barra = st.empty()
         feitos = capitulos(livro, email)
         barra.progress(feitos / total, text=f"{feitos} de {total} capítulos · {100 * feitos / total:.0f}%")
         return
-    busca = sem_acento(st.text_input("Procurar livro", placeholder="Ex.: João, Salmos", key="busca").strip())
+    busca = sem_acento(st.text_input("Procurar livro", placeholder="Ex.: João, Salmos", key="busca", icon=":material/search:").strip())
     a, b = st.columns(2)
     parte = a.selectbox("Parte da Bíblia", [TODA, *GRUPOS], key="grupo")
     situacao = b.selectbox("Situação", SITUACOES, key="situacao")
@@ -346,15 +371,15 @@ def aba_notas(email):
     a.selectbox("Livro", list(LIVROS), format_func=lambda n: LIVROS[n][0], key="f_livro")
     b.number_input("Capítulo", 1, 150, key="f_capitulo")
     c.text_input("Versículos", placeholder="16 ou 1-3", max_chars=30, key="f_versiculos")
-    st.button("Buscar texto", on_click=buscar_texto)
+    st.button("Buscar texto", icon=":material/search:", on_click=buscar_texto)
     st.text_area("Texto do versículo ou destaque", max_chars=5000, key="f_texto")
     st.text_area("Minha anotação", max_chars=10000, key="f_nota")
     st.radio("Cor do destaque", list(CORES), format_func=lambda k: f"{CORES[k]} {k}", horizontal=True, key="f_cor")
     d, e = st.columns(2)
-    d.button("Salvar", type="primary", on_click=salvar, args=(email,), width="stretch")
-    e.button("Limpar", on_click=limpar, width="stretch")
+    d.button("Salvar", icon=":material/bookmark:", type="primary", on_click=salvar, args=(email,), width="stretch")
+    e.button("Limpar", icon=":material/close:", on_click=limpar, width="stretch")
 
-    filtro = st.text_input("Procurar nas anotações").lower()
+    filtro = st.text_input("Procurar nas anotações", icon=":material/search:").lower()
     for n in st.session_state.notas:
         titulo = f"{LIVROS[n['livro']][0]} {n['capitulo']}" + (f":{n['versiculos']}" if n["versiculos"] else "")
         if filtro not in f"{titulo} {n['texto']} {n['nota']}".lower():
@@ -362,16 +387,18 @@ def aba_notas(email):
         with st.container(border=True):
             st.markdown(f"{CORES[n['cor']]} **{titulo}**")
             if n["texto"]:
-                st.text(n["texto"])
+                with st.container(key=f"verso{n['id']}"):  # texto bíblico em serifa
+                    st.text(n["texto"])
             if n["nota"]:
-                st.text(f"📝 {n['nota']}")
+                st.text(n["nota"])
             x, y = st.columns(2)
-            x.button("Editar", key=f"e{n['id']}", on_click=editar, args=(n,), width="stretch")
-            with y.popover("Apagar", width="stretch"):
+            x.button("Editar", icon=":material/edit:", key=f"e{n['id']}", on_click=editar, args=(n,), width="stretch")
+            with y.popover("Apagar", icon=":material/delete:", width="stretch"):
                 st.button("Confirmar exclusão", key=f"a{n['id']}", on_click=apagar, args=(n, email))
 
 
-st.title("📖 Leitura da Bíblia")
+st.html(ESTILO)
+st.html('<h1 class="capa">Leitura da Bíblia</h1>')
 def segredos_faltando():
     auth = ("redirect_uri", "cookie_secret", "client_id", "client_secret", "server_metadata_url")
     try:
@@ -385,7 +412,7 @@ if faltam := segredos_faltando():
     st.warning(f"O app ainda não foi configurado. Falta em Settings > Secrets: {', '.join(faltam)}.")
     st.stop()
 if not st.user.is_logged_in:
-    st.button("Entrar com Google", type="primary", on_click=st.login)
+    st.button("Entrar com Google", icon=":material/login:", type="primary", on_click=st.login)
     st.stop()
 if not st.user.get("email_verified"):
     st.error("Sua conta Google não tem e-mail verificado.")
@@ -402,11 +429,11 @@ if st.session_state.get("dono") != email:
 for campo in CAMPOS:
     st.session_state[f"f_{campo}"] = st.session_state[f"f_{campo}"]
 
-st.sidebar.write(email)
-st.sidebar.button("Sair", on_click=st.logout)
-inicio, leitura, notas = st.tabs(["📊 Progresso", ABA_LEITURA, "✍️ Anotações"], key="abas", on_change="rerun")
+inicio, leitura, notas = st.tabs([":material/home: Progresso", ABA_LEITURA, ":material/edit_note: Anotações"], key="abas", on_change="rerun")
 with inicio:
     aba_estante()
+    st.caption(email)
+    st.button("Sair", icon=":material/logout:", on_click=st.logout)
 with leitura:
     aba_leitura(email)
 with notas:

@@ -1,9 +1,12 @@
+# Identidade "Carrossel Pastor"; Gelasio tem o mesmo desenho e medidas da Georgia
 [theme]
 base = "light"
-primaryColor = "#9e7a5f"
-backgroundColor = "#f5f3ef"
-secondaryBackgroundColor = "#ffffff"
-# Parecidas com as do app Bíblia da YouVersion
-font = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap"
-headingFont = "'Source Serif 4':https://fonts.googleapis.com/css2?family=Source+Serif+4:wght@600;700&display=swap"
+primaryColor = "#6B4A32"
+backgroundColor = "#F5F1E8"
+secondaryBackgroundColor = "#FFFDF8"
+textColor = "#1F1A17"
+borderColor = "#E6D5B8"
+font = "Gelasio:https://fonts.googleapis.com/css2?family=Gelasio:ital,wght@0,400;0,700;1,400&display=swap"
+headingFont = "Gelasio:https://fonts.googleapis.com/css2?family=Gelasio:ital,wght@0,400;0,700;1,400&display=swap"
 baseRadius = "large"
+buttonRadius = "full"
