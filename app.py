@@ -31,17 +31,33 @@ ESTANTE = [
     [("Evangelhos", 40, 43, "#8f2318"), ("Atos", 44, 44, "#5b14a8"), ("Cartas de Paulo", 45, 57, "#5c4d06")],
     [("Outras cartas", 58, 65, "#0d5470"), ("Profecia", 66, 66, "#a81f0a")],
 ]
-CSS_ESTANTE = """<style>
-.estante{background:#a9744a;border:10px solid #d9a35f;border-radius:6px;padding:0 6px}
-.prateleira{display:flex;flex-wrap:wrap;justify-content:center;align-items:flex-end;gap:0 18px;padding-top:18px;border-bottom:10px solid #d9a35f}
-.prateleira:last-child{border-bottom:0}
-.secao{display:flex;flex-direction:column;align-items:center}
-.livros{display:flex;align-items:flex-end;gap:1px}
-.lombada{width:21px;height:132px;writing-mode:vertical-rl;transform:rotate(180deg);display:flex;align-items:center;justify-content:center;font:600 11px/1 sans-serif;white-space:nowrap;overflow:hidden;background:#efe6d8;color:#4a3a2c;border:1px solid #b9a78e;border-radius:2px}
-.lombada.lido{color:#fff;border-color:#0006;box-shadow:inset 3px 0 5px #fff4,inset -3px 0 5px #0006}
-.lombada.deitado{writing-mode:horizontal-tb;transform:none;width:110px;height:22px}
-.rotulo{color:#fff;font:700 11px sans-serif;text-transform:uppercase;padding:5px 0;text-shadow:0 1px 2px #000}
-</style>"""
+APELIDOS = {22: "Cânticos"}  # nomes que não cabem na lombada
+# Desenho fixo em SVG: fica igual no computador e no celular, só muda a escala.
+LARGURA, LIVRO_L, LIVRO_A, ANDAR = 460, 17, 108, 156
+
+
+def degrade(nome, cores, vertical=False):
+    paradas = "".join(f'<stop offset="{o}" stop-color="{c}" stop-opacity="{a}"/>' for o, c, a in cores)
+    return f'<linearGradient id="{nome}" x1="0" y1="0" x2="{0 if vertical else 1}" y2="{1 if vertical else 0}">{paradas}</linearGradient>'
+
+
+def textura(nome, frequencia, forca):
+    """Ruído fractal que só escurece: veios de madeira (esticado) ou grão de couro (fino)."""
+    return (f'<filter id="{nome}" x="0" y="0" width="100%" height="100%">'
+            f'<feTurbulence type="fractalNoise" baseFrequency="{frequencia}" numOctaves="4" seed="7"/>'
+            f'<feColorMatrix values="0 0 0 0 .16  0 0 0 0 .08  0 0 0 0 .02  {forca} 0 0 0 {-forca * .42:g}"/>'
+            '<feComposite in2="SourceGraphic" operator="in"/></filter>')
+
+
+DEFS = ("<defs>"
+        + degrade("frente", [(0, "#f3cd8e", 1), (.15, "#d9a35f", 1), (.75, "#b97c3c", 1), (1, "#6f431d", 1)], True)
+        + degrade("tampo", [(0, "#7a4d24", 1), (1, "#e2b16d", 1)], True)
+        + degrade("coluna", [(0, "#6f431d", 1), (.3, "#edc283", 1), (.65, "#c88f4c", 1), (1, "#6f431d", 1)])
+        + degrade("fundo", [(0, "#4a2b14", 1), (.35, "#8d5d36", 1), (1, "#a9764a", 1)], True)
+        + degrade("canto", [(0, "#000", .55), (.12, "#000", 0), (.88, "#000", 0), (1, "#000", .55)])
+        + degrade("volume", [(0, "#000", .55), (.12, "#000", .12), (.34, "#fff", .3), (.55, "#fff", .02), (.82, "#000", .15), (1, "#000", .55)])
+        + textura("veio", "0.012 0.22", 2.4) + textura("veio_v", "0.22 0.012", 2.4) + textura("couro", "0.7", 1.7)
+        + "</defs>")
 CAMPOS = ("livro", "capitulo", "versiculos", "texto", "nota", "cor")
 
 st.set_page_config(page_title="Leitura da Bíblia", page_icon="📖", layout="centered")
@@ -91,34 +107,84 @@ def concluidos(lidos):
     return feitos
 
 
+def caixa(x, y, larg, alt, cor, extra=""):
+    return f'<rect x="{x:g}" y="{y:g}" width="{larg:g}" height="{alt:g}" fill="{cor}" {extra}/>'
+
+
+def madeira(x, y, larg, alt, cor, veio="veio"):
+    return caixa(x, y, larg, alt, cor) + caixa(x, y, larg, alt, "#000", f'filter="url(#{veio})"')
+
+
+def lombada(n, x, base, feitos):
+    nome, total, _ = LIVROS[n]
+    lido = feitos[n] == total
+    cor = next(c for p in ESTANTE for _, de, ate, c in p if de <= n <= ate) if lido else "#d8c6a5"
+    deitado = n == 66
+    larg, alt = (100, 20) if deitado else (LIVRO_L - .6, LIVRO_A - (n * 7) % 5 * 2)  # alturas levemente diferentes
+    y = base - alt
+    cx, cy = x + larg / 2, y + alt / 2
+    rotulo = APELIDOS.get(n, nome)
+    aperta = f' textLength="{alt - 18}" lengthAdjust="spacingAndGlyphs"' if len(rotulo) > 14 else ""
+    gira = "" if deitado else f' transform="rotate(-90 {cx:g} {cy:g})"'
+    svg = f'<g class="{"livro lido" if lido else "livro"}"><title>{nome}: {feitos[n]} de {total} capítulos</title>'
+    # sombra no fundo da estante, topo (capa e miolo) e lombada
+    svg += caixa(x + 3, y - 4, larg + 1, alt + 4, "#000", 'opacity=".22"')
+    topo = lambda recuo, fundo: f"{x + recuo:g},{y:g} {x + recuo + 4:g},{y - fundo:g} {x + larg - recuo + 4:g},{y - fundo:g} {x + larg - recuo:g},{y:g}"
+    svg += f'<polygon points="{topo(0, 8)}" fill="{cor}" stroke="#2a1708" stroke-width=".5"/>'
+    svg += f'<polygon points="{topo(1.6, 6.5)}" fill="#f4ead2"/>'
+    canto = 'rx="2.5"'
+    svg += caixa(x, y, larg, alt, cor, canto)
+    if lido:  # couro só nos livros concluídos; os demais ficam lisos
+        svg += caixa(x, y, larg, alt, "#000", canto + ' filter="url(#couro)"')
+    svg += caixa(x, y, larg, alt, "url(#volume)", canto + ' stroke="#1d0f05" stroke-width=".5"')
+    if lido and not deitado:  # filetes dourados
+        for fy in (y + 4, y + 7, base - 9, base - 6):
+            svg += caixa(x + .5, fy, larg - 1, 1.1, "#f1d183", 'opacity=".9"')
+    tinta, contorno = ("#fff3d6", "#1d0f05") if lido else ("#3d2a17", "#efe2c6")
+    svg += (f'<text x="{cx:g}" y="{cy:g}" fill="{tinta}" stroke="{contorno}" stroke-width="1.6" paint-order="stroke" '
+            f'font-size="9.6" font-weight="700" text-anchor="middle" dominant-baseline="central"{gira}{aperta}>{rotulo}</text>')
+    return svg + "</g>"
+
+
 def estante(feitos):
-    html = CSS_ESTANTE + '<div class="estante">'
-    for prateleira in ESTANTE:
-        html += '<div class="prateleira">'
-        for rotulo, de, ate, cor in prateleira:
-            html += '<div class="secao"><div class="livros">'
-            for n in range(de, ate + 1):
-                nome, total, _ = LIVROS[n]
-                lido = feitos[n] == total
-                classe = "lombada" + (" lido" if lido else "") + (" deitado" if n == 66 else "")
-                estilo = f' style="background:{cor}"' if lido else ""
-                dica = f"{nome}: {feitos[n]} de {total} capítulos"
-                html += f'<div class="{classe}"{estilo} role="img" title="{dica}" aria-label="{dica}">{nome}</div>'
-            html += f'</div><div class="rotulo">{rotulo}</div></div>'
-        html += "</div>"
-    return html + "</div>"
+    altura = ANDAR * len(ESTANTE) + 34
+    prontos = sum(feitos[n] == LIVROS[n][1] for n in LIVROS)
+    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {LARGURA} {altura}" role="img" '
+           f'aria-label="Estante: {prontos} de 66 livros concluídos" '
+           'style="display:block;width:100%;max-width:640px;margin:auto;font-family:Arial Narrow,Arial,sans-serif;'
+           'filter:drop-shadow(0 8px 10px rgba(60,35,10,.35))">')
+    svg += DEFS + madeira(16, 16, LARGURA - 32, altura - 32, "url(#fundo)", "veio_v")
+    for andar, secoes in enumerate(ESTANTE):
+        base = 16 + andar * ANDAR + LIVRO_A + 16  # onde os livros se apoiam
+        larguras = [100 if de == 66 else (ate - de + 1) * LIVRO_L for _, de, ate, _ in secoes]
+        vao = (LARGURA - 44 - sum(larguras)) / (len(secoes) + 1)
+        svg += f'<polygon points="16,{base + 6} 30,{base - 10} {LARGURA - 30},{base - 10} {LARGURA - 16},{base + 6}" fill="url(#tampo)"/>'
+        svg += madeira(16, base + 4, LARGURA - 32, 21, "url(#frente)")
+        svg += caixa(16, base + 25, LARGURA - 32, 7, "#000", 'opacity=".35"')
+        x = 22 + vao
+        for (rotulo, de, ate, _), larg in zip(secoes, larguras):
+            for i, n in enumerate(range(de, ate + 1)):
+                svg += lombada(n, x + i * LIVRO_L, base, feitos)
+            svg += (f'<text x="{x + larg / 2:g}" y="{base + 18:g}" fill="#241306" stroke="#f3cd8e" stroke-width="2" '
+                    f'paint-order="stroke" font-size="10.5" font-weight="800" text-anchor="middle">{rotulo.upper()}</text>')
+            x += larg + vao
+    svg += caixa(16, 16, LARGURA - 32, altura - 32, "url(#canto)", 'pointer-events="none"')
+    # moldura
+    for x in (0, LARGURA - 18):
+        svg += madeira(x, 8, 18, altura - 8, "url(#coluna)", "veio_v")
+    svg += madeira(0, 0, LARGURA, 18, "url(#frente)") + madeira(0, altura - 18, LARGURA, 18, "url(#frente)")
+    return svg + "</svg>"
 
 
 def aba_estante():
     lidos = st.session_state.lidos
     feitos = concluidos(lidos)
-    a, b, c = st.columns(3)
-    a.metric("Livros concluídos", f"{sum(feitos[n] == LIVROS[n][1] for n in LIVROS)} de {len(LIVROS)}")
-    b.metric("Capítulos lidos", f"{len(lidos)} de {TOTAL}")
-    c.metric("Progresso", f"{100 * len(lidos) / TOTAL:.1f}%")
-    st.progress(len(lidos) / TOTAL)
-    st.html(estante(feitos))
+    st.image(estante(feitos), width="stretch")  # st.html remove SVG
+    prontos = sum(feitos[n] == LIVROS[n][1] for n in LIVROS)
+    st.progress(len(lidos) / TOTAL, text=f"**{prontos}** de 66 livros · **{len(lidos)}** de {TOTAL} capítulos · **{100 * len(lidos) / TOTAL:.1f}%**")
     st.caption("O livro ganha cor quando todos os capítulos são marcados.")
+    with st.expander("Livros concluídos"):
+        st.write(", ".join(LIVROS[n][0] for n in LIVROS if feitos[n] == LIVROS[n][1]) or "Nenhum ainda.")
 
 
 def aba_leitura(email):
