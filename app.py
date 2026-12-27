@@ -1,6 +1,8 @@
 import datetime as dt
 import html
+import re
 import unicodedata
+from html.parser import HTMLParser
 from zoneinfo import ZoneInfo
 
 import requests
@@ -466,6 +468,7 @@ span[data-v]{cursor:pointer;-webkit-box-decoration-break:clone;box-decoration-br
 .linha{display:flex;gap:8px;justify-content:space-between;align-items:center;margin-top:10px}
 button{font:inherit;color:#1F1A17;background:#EFE7D8;border:0;border-radius:14px;padding:10px;cursor:pointer;flex:1}
 button.cor{flex:none;width:42px;height:42px;border-radius:50%;border:2px solid #0002}
+.acoes button{font-size:11.5px;padding:10px 0;white-space:nowrap}
 button.x{flex:none;background:none;font-size:18px;padding:0 6px}
 textarea{width:100%;box-sizing:border-box;margin-top:10px;font:16px Georgia,serif;border:1px solid #E6D5B8;border-radius:12px;padding:8px}
 @media (max-width:800px){.folha{bottom:88px}}"""
@@ -517,8 +520,10 @@ LEITOR = st.components.v2.component(
     const b = novo("button", "", "cor " + cor); b.setAttribute("aria-label", "Destacar em " + cor);
     b.onclick = () => enviar({ acao: "cor", cor }); cores.append(b);
   }
-  const acoes = novo("div", "", "linha"), bNota = novo("button", "📝 Nota"), bCopiar = novo("button", "⧉ Copiar"), bTirar = novo("button", "Tirar cor");
-  acoes.append(bNota, bCopiar, bTirar);
+  const bTirar = novo("button", "⊘", "cor"); bTirar.setAttribute("aria-label", "Tirar cor"); bTirar.title = "Tirar cor"; cores.append(bTirar);
+  const acoes = novo("div", "", "linha acoes"), bNota = novo("button", "📝 Nota"), bComparar = novo("button", "⇄ Comparar"),
+    bCopiar = novo("button", "⧉ Copiar"), bEnviar = novo("button", "↗ Compartilhar");
+  acoes.append(bNota, bComparar, bCopiar, bEnviar);
   const area = novo("textarea"), salvar = novo("button", "Salvar nota"), linhaSalvar = novo("div", "", "linha");
   area.rows = 3; area.maxLength = 10000; area.setAttribute("aria-label", "Minha anotação");
   linhaSalvar.append(salvar); area.hidden = linhaSalvar.hidden = true;
@@ -533,6 +538,7 @@ LEITOR = st.components.v2.component(
   const atualizar = () => {
     spans.forEach((s) => s.classList.toggle("sel", sel.has(+s.dataset.v)));
     folha.hidden = !sel.size; area.hidden = linhaSalvar.hidden = true;
+    bCopiar.textContent = "⧉ Copiar"; bEnviar.textContent = "↗ Compartilhar";
     if (sel.size) ref.textContent = referencia();
   };
   spans.forEach((s) => (s.onclick = () => { const v = +s.dataset.v; sel.has(v) ? sel.delete(v) : sel.add(v); atualizar(); }));
@@ -540,11 +546,18 @@ LEITOR = st.components.v2.component(
   bTirar.onclick = () => enviar({ acao: "tirar" });
   bNota.onclick = () => { area.hidden = linhaSalvar.hidden = false; area.value = mesma()?.nota || ""; area.focus(); };
   salvar.onclick = () => enviar({ acao: "nota", nota: area.value });
-  bCopiar.onclick = async () => {
+  const citacao = () => {
     const corpo = versos().map((v) => doVerso(v).map((s, i, l) => (i && s.parentElement !== l[i - 1].parentElement ? " " : "") + s.textContent).join("").trim()).join(" ");
-    await navigator.clipboard.writeText(`${corpo} (${referencia()})`);
-    bCopiar.textContent = "✓ Copiado";
+    return `${corpo} (${referencia()})`;
   };
+  const copiar = async (botao) => { await navigator.clipboard.writeText(citacao()); botao.textContent = "✓ Copiado"; };
+  bCopiar.onclick = () => copiar(bCopiar);
+  // sem menu de compartilhamento (boa parte dos computadores), copia o texto
+  bEnviar.onclick = async () => {
+    if (!navigator.share) return copiar(bEnviar);
+    try { await navigator.share({ text: citacao() }); } catch (e) { if (e.name !== "AbortError") await copiar(bEnviar); }
+  };
+  bComparar.onclick = () => { enviar({ acao: "comparar" }); sel.clear(); atualizar(); };
   raiz.replaceChildren(novo("style", data.css), texto, folha);
 }""",
 )
@@ -559,7 +572,10 @@ def agir(email, livro, cap):
     pedido = st.session_state.leitor.acao
     versos = {v for v in pedido.get("versos", []) if isinstance(v, int) and 0 < v <= 200}
     acao, cor = pedido.get("acao"), pedido.get("cor")
-    if not versos or acao not in ("cor", "tirar", "nota") or (acao == "cor" and cor not in CORES):
+    if not versos or acao not in ("cor", "tirar", "nota", "comparar") or (acao == "cor" and cor not in CORES):
+        return
+    if acao == "comparar":
+        st.session_state.comparar = sorted(versos)
         return
     tabela = lambda: banco().table("anotacoes")
     base = {"email": email, "livro": livro, "capitulo": cap, "versiculos": faixas(versos), "texto": ""}
@@ -616,6 +632,70 @@ def mover(passo):
     s.b_livro, s.b_capitulo = livro, cap
 
 
+def sigla(versao):
+    return versao.get("abbreviationLocal") or versao["abbreviation"]
+
+
+class Versos(HTMLParser):
+    """Separa o texto de um capítulo da API por versículo, sem os títulos."""
+    TITULOS = re.compile(r"(ms\d?|mr|s\d?|sr|r|sp|d|mt\d?)")
+
+    def __init__(self, conteudo):
+        super().__init__()
+        self.versos, self.verso, self.spans, self.titulo = {}, 0, [], False
+        self.feed(conteudo)
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag == "p":
+            self.titulo = bool(self.TITULOS.fullmatch(a.get("class") or ""))
+            if self.verso in self.versos:
+                self.versos[self.verso] += " "
+        elif tag == "span":
+            numero = "v" in (a.get("class") or "").split()
+            if numero:
+                self.verso = int(re.match(r"\d+", a.get("data-number") or "0")[0])
+            self.spans.append(numero)
+
+    def handle_endtag(self, tag):
+        if tag == "span" and self.spans:
+            self.spans.pop()
+
+    def handle_data(self, texto):
+        if self.verso and not self.titulo and True not in self.spans:
+            self.versos[self.verso] = self.versos.get(self.verso, "") + texto
+
+
+def capitulo_html(versao, livro, cap):
+    return api_bible(f"/bibles/{versao}/chapters/{LIVROS[livro][2]}.{cap}",
+                     **{"content-type": "html", "include-verse-numbers": "true", "include-titles": "true"})
+
+
+@st.dialog("Comparar versões")
+def comparar(por_id, atual, livro, cap, versos):
+    st.markdown(f"**{LIVROS[livro][0]} {cap}:{faixas(versos)}**")
+    outras = [i for i in por_id if i != atual]
+    if not outras:
+        st.info("Só há uma versão disponível na sua chave.")
+        return
+    preferida = "NTLH" if sigla(por_id[atual]) == "NAA" else "NAA"
+    outra = st.selectbox("Comparar com", outras, format_func=lambda i: sigla(por_id[i]), key="c_versao",
+                         index=next((n for n, i in enumerate(outras) if sigla(por_id[i]) == preferida), 0))
+    try:
+        for chave, versao in (("versoA", atual), ("versoB", outra)):
+            resposta = capitulo_html(versao, livro, cap)
+            texto = Versos(resposta["data"]["content"]).versos
+            st.markdown(f"**{sigla(por_id[versao])}**")
+            with st.container(key=chave):
+                st.text("\n".join(f"{v}  {texto[v].strip()}" for v in versos if v in texto)
+                        or "Versículo não encontrado nesta versão.")
+            st.caption(f"© {resposta['data'].get('copyright', '')}")
+            if chave == "versoB" and (token := resposta.get("meta", {}).get("fumsToken")):
+                FUMS(data=token, key="fums_comparar")
+    except (requests.RequestException, KeyError, ValueError):
+        st.warning("Não foi possível carregar essa versão agora.")
+
+
 def aba_biblia(email):
     if "API_BIBLE_KEY" not in st.secrets:
         st.info("Para ler o texto aqui, cadastre API_BIBLE_KEY em Settings > Secrets.")
@@ -625,7 +705,6 @@ def aba_biblia(email):
         if not versoes:
             st.info("Sua chave ainda não tem nenhuma versão em português. Escolha as versões no painel da API.Bible.")
             return
-        sigla = lambda v: v.get("abbreviationLocal") or v["abbreviation"]
         ordem = lambda v: PREFERIDAS.index(sigla(v)) if sigla(v) in PREFERIDAS else len(PREFERIDAS)
         por_id = {v["id"]: v for v in sorted(versoes, key=ordem)}
         versao = st.selectbox("Versão", list(por_id), key="b_versao",
@@ -636,14 +715,16 @@ def aba_biblia(email):
         if st.session_state.get("b_capitulo", 1) > total:
             st.session_state.b_capitulo = 1
         cap = b.selectbox("Capítulo", range(1, total + 1), key="b_capitulo")
-        resposta = api_bible(f"/bibles/{versao}/chapters/{LIVROS[livro][2]}.{cap}",
-                             **{"content-type": "html", "include-verse-numbers": "true", "include-titles": "true"})
+        resposta = capitulo_html(versao, livro, cap)
         dados = resposta["data"]
         notas = [{"versos": sorted(ler_versos(n["versiculos"])), "cor": n["cor"], "nota": n["nota"]}
                  for n in reversed(notas_do_capitulo(livro, cap)) if ler_versos(n["versiculos"])]
         LEITOR(data={"css": CSS_LEITOR, "html": dados["content"], "titulo": f"{LIVROS[livro][0]} {cap}", "versao": sigla(por_id[versao]), "notas": notas},
                key="leitor", on_acao_change=lambda: agir(email, livro, cap))
-        st.caption("Toque nos versículos para destacar, anotar ou copiar.")
+        if pedido := st.session_state.pop("comparar", None):
+            st.session_state.pop("c_versao", None)
+            comparar(por_id, versao, livro, cap, pedido)
+        st.caption("Toque nos versículos para destacar, anotar, comparar ou compartilhar.")
         ja = st.session_state.lidos.get((livro, cap)) == hoje().isoformat()
         st.button("Lido hoje" if ja else "Marcar capítulo como lido", icon=":material/check_circle:", type="primary",
                   on_click=marcar_lido, args=(email, livro, cap), disabled=ja, width="stretch")
