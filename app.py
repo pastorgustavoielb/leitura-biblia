@@ -1,4 +1,5 @@
 import datetime as dt
+import unicodedata
 from zoneinfo import ZoneInfo
 
 import requests
@@ -34,6 +35,24 @@ ESTANTE = [
 APELIDOS = {22: "Cânticos"}  # nomes que não cabem na lombada
 # Desenho fixo em SVG: fica igual no computador e no celular, só muda a escala.
 LARGURA, LIVRO_L, LIVRO_A, ANDAR = 460, 17, 108, 156
+TODA, ABA_LEITURA = "Toda a Bíblia", "✅ Leitura"
+SITUACOES = ["Todos", "Em andamento", "Não iniciados", "Concluídos"]
+# Componente próprio: o desenho precisa avisar o app qual livro foi tocado.
+ESTANTE_CLICAVEL = st.components.v2.component(
+    "estante",
+    html="<div></div>",
+    css="g.livro{cursor:pointer} g.livro:hover,g.livro:focus-visible{filter:brightness(1.18);outline:none}",
+    js="""export default ({ data, parentElement, setTriggerValue }) => {
+      const caixa = parentElement.querySelector("div");
+      caixa.innerHTML = data;
+      const abrir = (e) => {
+        const livro = e.target.closest("[data-livro]");
+        if (livro) setTriggerValue("livro", Number(livro.dataset.livro));
+      };
+      caixa.onclick = abrir;
+      caixa.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); abrir(e); } };
+    }""",
+)
 
 
 def degrade(nome, cores, vertical=False):
@@ -127,7 +146,9 @@ def lombada(n, x, base, feitos):
     rotulo = APELIDOS.get(n, nome)
     aperta = f' textLength="{alt - 18}" lengthAdjust="spacingAndGlyphs"' if len(rotulo) > 14 else ""
     gira = "" if deitado else f' transform="rotate(-90 {cx:g} {cy:g})"'
-    svg = f'<g class="{"livro lido" if lido else "livro"}"><title>{nome}: {feitos[n]} de {total} capítulos</title>'
+    dica = f"{nome}: {feitos[n]} de {total} capítulos"
+    svg = (f'<g class="{"livro lido" if lido else "livro"}" data-livro="{n}" tabindex="0" role="button" '
+           f'aria-label="{dica}"><title>{dica}</title>')
     # sombra no fundo da estante, topo (capa e miolo) e lombada
     svg += caixa(x + 3, y - 4, larg + 1, alt + 4, "#000", 'opacity=".22"')
     topo = lambda recuo, fundo: f"{x + recuo:g},{y:g} {x + recuo + 4:g},{y - fundo:g} {x + larg - recuo + 4:g},{y - fundo:g} {x + larg - recuo:g},{y:g}"
@@ -157,9 +178,9 @@ def lombada(n, x, base, feitos):
 def estante(feitos):
     altura = ANDAR * len(ESTANTE) + 34
     prontos = sum(feitos[n] == LIVROS[n][1] for n in LIVROS)
-    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {LARGURA} {altura}" role="img" '
+    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {LARGURA} {altura}" role="group" '
            f'aria-label="Estante: {prontos} de 66 livros concluídos" '
-           'style="display:block;width:100%;max-width:640px;margin:auto;font-family:Arial Narrow,Arial,sans-serif;'
+           'style="display:block;width:100%;max-width:640px;margin:auto;font-family:Inter,Arial,sans-serif;'
            'filter:drop-shadow(0 8px 10px rgba(60,35,10,.35))">')
     svg += DEFS + madeira(16, 16, LARGURA - 32, altura - 32, "url(#fundo)", "veio_v")
     for andar, secoes in enumerate(ESTANTE):
@@ -184,15 +205,73 @@ def estante(feitos):
     return svg + "</svg>"
 
 
+def abrir_livro():
+    s = st.session_state
+    s.foco = s.estante.livro
+    s.abas = ABA_LEITURA
+
+
 def aba_estante():
     lidos = st.session_state.lidos
     feitos = concluidos(lidos)
-    st.image(estante(feitos), width="stretch")  # st.html remove SVG
+    ESTANTE_CLICAVEL(data=estante(feitos), key="estante", on_livro_change=abrir_livro)
     prontos = sum(feitos[n] == LIVROS[n][1] for n in LIVROS)
     st.progress(len(lidos) / TOTAL, text=f"**{prontos}** de 66 livros · **{len(lidos)}** de {TOTAL} capítulos · **{100 * len(lidos) / TOTAL:.1f}%**")
-    st.caption("Cada livro se preenche de cor conforme os capítulos são marcados.")
+    st.caption("Toque num livro para marcar os capítulos. A cor sobe conforme você lê.")
     with st.expander("Livros concluídos"):
         st.write(", ".join(LIVROS[n][0] for n in LIVROS if feitos[n] == LIVROS[n][1]) or "Nenhum ainda.")
+
+
+def sem_acento(texto):
+    return "".join(c for c in unicodedata.normalize("NFD", texto.lower()) if not unicodedata.combining(c))
+
+
+def capitulos(livro, email):
+    lidos = st.session_state.lidos
+    nome, total, _ = LIVROS[livro]
+    marcados = [c for c in range(1, total + 1) if (livro, c) in lidos]
+    st.session_state[f"livro{livro}"] = marcados
+    st.pills(f"**{nome}** ({len(marcados)}/{total})", range(1, total + 1), selection_mode="multi",
+             key=f"livro{livro}", on_change=marcar, args=(livro, email))
+    return len(marcados)
+
+
+def ver_todos():
+    st.session_state.foco = None
+
+
+def lista_de_livros(email):
+    s = st.session_state
+    if livro := s.get("foco"):
+        nome, total, _ = LIVROS[livro]
+        st.button("← Ver todos os livros", on_click=ver_todos)
+        st.subheader(nome)
+        barra = st.empty()
+        feitos = capitulos(livro, email)
+        barra.progress(feitos / total, text=f"{feitos} de {total} capítulos · {100 * feitos / total:.0f}%")
+        return
+    busca = sem_acento(st.text_input("Procurar livro", placeholder="Ex.: João, Salmos", key="busca").strip())
+    a, b = st.columns(2)
+    parte = a.selectbox("Parte da Bíblia", [TODA, *GRUPOS], key="grupo")
+    situacao = b.selectbox("Situação", SITUACOES, key="situacao")
+    feitos = concluidos(s.lidos)
+    achou = False
+    for grupo, livros in DO_GRUPO.items():
+        if parte not in (TODA, grupo):
+            continue
+        visiveis = [
+            n for n in livros
+            if busca in sem_acento(LIVROS[n][0])
+            and {"Todos": True, "Em andamento": 0 < feitos[n] < LIVROS[n][1],
+                 "Não iniciados": feitos[n] == 0, "Concluídos": feitos[n] == LIVROS[n][1]}[situacao]
+        ]
+        if visiveis:
+            achou = True
+            st.subheader(grupo)
+            for n in visiveis:
+                capitulos(n, email)
+    if not achou:
+        st.info("Nenhum livro encontrado com esses filtros.")
 
 
 def aba_leitura(email):
@@ -200,20 +279,14 @@ def aba_leitura(email):
     hoje = dt.datetime.now(ZoneInfo("America/Sao_Paulo")).date()
     dia = st.date_input("Li no dia", value=hoje, max_value=hoje, format="DD/MM/YYYY", key="dia")
     resumo = st.empty()
-    grupo = st.selectbox("Parte da Bíblia", list(GRUPOS), key="grupo")
-    for livro in DO_GRUPO[grupo]:
-        nome, total, _ = LIVROS[livro]
-        marcados = [c for c in range(1, total + 1) if (livro, c) in lidos]
-        st.session_state[f"livro{livro}"] = marcados
-        st.pills(f"**{nome}** ({len(marcados)}/{total})", range(1, total + 1), selection_mode="multi",
-                 key=f"livro{livro}", on_change=marcar, args=(livro, email))
-    resumo.metric("Capítulos no dia", sum(d == dia.isoformat() for d in lidos.values()))
     with st.expander("Diário de leitura"):
         dias = {}
         for (l, c), d in sorted(lidos.items()):
             dias.setdefault(d, []).append(f"{LIVROS[l][0]} {c}")
         for d in sorted(dias, reverse=True):
             st.text(f"{data_br(d)}: {', '.join(dias[d])}")
+    lista_de_livros(email)
+    resumo.metric("Capítulos no dia", sum(d == dia.isoformat() for d in lidos.values()))
 
 
 def buscar_texto():
@@ -331,7 +404,7 @@ for campo in CAMPOS:
 
 st.sidebar.write(email)
 st.sidebar.button("Sair", on_click=st.logout)
-inicio, leitura, notas = st.tabs(["📚 Estante", "✅ Leitura", "✍️ Anotações"])
+inicio, leitura, notas = st.tabs(["📊 Progresso", ABA_LEITURA, "✍️ Anotações"], key="abas", on_change="rerun")
 with inicio:
     aba_estante()
 with leitura:
