@@ -129,6 +129,17 @@ def data_br(iso):
     return dt.date.fromisoformat(iso).strftime("%d/%m/%Y")
 
 
+def faixas(numeros):
+    """[1, 2, 3, 5] -> "1-3, 5"."""
+    blocos = []
+    for n in sorted(numeros):
+        if blocos and n == blocos[-1][1] + 1:
+            blocos[-1][1] = n
+        else:
+            blocos.append([n, n])
+    return ", ".join(str(a) if a == b else f"{a}-{b}" for a, b in blocos)
+
+
 def marcar(livro, email):
     lidos = st.session_state.lidos
     agora = set(st.session_state[f"livro{livro}"])
@@ -307,9 +318,9 @@ def aba_leitura(email):
     with st.expander("Diário de leitura"):
         dias = {}
         for (l, c), d in sorted(lidos.items()):
-            dias.setdefault(d, []).append(f"{LIVROS[l][0]} {c}")
+            dias.setdefault(d, {}).setdefault(l, []).append(c)
         for d in sorted(dias, reverse=True):
-            st.text(f"{data_br(d)}: {', '.join(dias[d])}")
+            st.markdown(f"**{data_br(d)}**  \n" + "  \n".join(f"{LIVROS[l][0]} {faixas(cs)}" for l, cs in dias[d].items()))
     lista_de_livros(email)
     resumo.metric("Capítulos no dia", sum(d == dia.isoformat() for d in lidos.values()))
 
