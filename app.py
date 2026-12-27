@@ -118,7 +118,8 @@ def madeira(x, y, larg, alt, cor, veio="veio"):
 def lombada(n, x, base, feitos):
     nome, total, _ = LIVROS[n]
     lido = feitos[n] == total
-    cor = next(c for p in ESTANTE for _, de, ate, c in p if de <= n <= ate) if lido else "#d8c6a5"
+    cor_grupo = next(c for p in ESTANTE for _, de, ate, c in p if de <= n <= ate)
+    cor = cor_grupo if lido else "#d8c6a5"
     deitado = n == 66
     larg, alt = (100, 20) if deitado else (LIVRO_L - .6, LIVRO_A - (n * 7) % 5 * 2)  # alturas levemente diferentes
     y = base - alt
@@ -133,16 +134,23 @@ def lombada(n, x, base, feitos):
     svg += f'<polygon points="{topo(0, 8)}" fill="{cor}" stroke="#2a1708" stroke-width=".5"/>'
     svg += f'<polygon points="{topo(1.6, 6.5)}" fill="#f4ead2"/>'
     canto = 'rx="2.5"'
-    svg += caixa(x, y, larg, alt, cor, canto)
-    if lido:  # couro só nos livros concluídos; os demais ficam lisos
-        svg += caixa(x, y, larg, alt, "#000", canto + ' filter="url(#couro)"')
+    # a cor do grupo sobe (ou avança, no livro deitado) conforme os capítulos lidos
+    parte = max(feitos[n] / total, .04) if feitos[n] else 0
+    cheio = (x, y, larg * parte, alt) if deitado else (x, base - alt * parte, larg, alt * parte)
+    svg += caixa(x, y, larg, alt, "#d8c6a5", canto)
+    if parte:
+        svg += caixa(*cheio, cor_grupo, canto + ' class="cheio"') + caixa(*cheio, "#000", canto + ' filter="url(#couro)"')
     svg += caixa(x, y, larg, alt, "url(#volume)", canto + ' stroke="#1d0f05" stroke-width=".5"')
     if lido and not deitado:  # filetes dourados
         for fy in (y + 4, y + 7, base - 9, base - 6):
             svg += caixa(x + .5, fy, larg - 1, 1.1, "#f1d183", 'opacity=".9"')
-    tinta, contorno = ("#fff3d6", "#1d0f05") if lido else ("#3d2a17", "#efe2c6")
-    svg += (f'<text x="{cx:g}" y="{cy:g}" fill="{tinta}" stroke="{contorno}" stroke-width="1.6" paint-order="stroke" '
-            f'font-size="9.6" font-weight="700" text-anchor="middle" dominant-baseline="central"{gira}{aperta}>{rotulo}</text>')
+    def nome_na_lombada(tinta, contorno):
+        return (f'<text x="{cx:g}" y="{cy:g}" fill="{tinta}" stroke="{contorno}" stroke-width="1.6" paint-order="stroke" '
+                f'font-size="9.6" font-weight="700" text-anchor="middle" dominant-baseline="central"{gira}{aperta}>{rotulo}</text>')
+
+    svg += nome_na_lombada("#3d2a17", "#efe2c6")
+    if parte:  # sobre a parte colorida, o nome fica claro
+        svg += f'<clipPath id="c{n}">{caixa(*cheio, "#000")}</clipPath><g clip-path="url(#c{n})">{nome_na_lombada("#fff3d6", "#1d0f05")}</g>'
     return svg + "</g>"
 
 
@@ -182,7 +190,7 @@ def aba_estante():
     st.image(estante(feitos), width="stretch")  # st.html remove SVG
     prontos = sum(feitos[n] == LIVROS[n][1] for n in LIVROS)
     st.progress(len(lidos) / TOTAL, text=f"**{prontos}** de 66 livros · **{len(lidos)}** de {TOTAL} capítulos · **{100 * len(lidos) / TOTAL:.1f}%**")
-    st.caption("O livro ganha cor quando todos os capítulos são marcados.")
+    st.caption("Cada livro se preenche de cor conforme os capítulos são marcados.")
     with st.expander("Livros concluídos"):
         st.write(", ".join(LIVROS[n][0] for n in LIVROS if feitos[n] == LIVROS[n][1]) or "Nenhum ainda.")
 
