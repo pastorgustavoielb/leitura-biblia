@@ -1,4 +1,5 @@
 import datetime as dt
+import html
 import unicodedata
 from zoneinfo import ZoneInfo
 
@@ -63,6 +64,7 @@ h1.capa{text-align:center;font:700 40px/1.2 Georgia,Gelasio,serif !important;pad
 h1.capa::after, [data-testid="stHeading"] h3::after{content:"";display:block;width:64px;height:3px;background:#B99470;margin:10px auto 0}
 [data-testid="stHeading"] h3{text-align:center}
 [class*="st-key-verso"] *, [class*="st-key-f_texto"] textarea{font-family:Georgia,Gelasio,serif !important;font-size:1.1rem !important;font-style:italic}
+.escritura{white-space:pre-wrap;font:1.15rem/1.8 Georgia,Gelasio,serif}
 [data-testid="stBaseButton-pillsActive"]{background:#6B4A32 !important;border-color:#6B4A32 !important}
 [data-testid="stBaseButton-pillsActive"] *{color:#F5F1E8 !important}
 /* abas viram menu: lateral no computador, embaixo no celular */
@@ -373,6 +375,90 @@ def buscar_texto():
         st.toast("Texto indisponível. Digite ou cole o versículo.")
 
 
+API_BIBLE = "https://rest.api.bible/v1"
+PREFERIDAS = ["NAA", "NTLH", "ARA"]
+# FUMS: contagem de leituras que os termos da API.Bible exigem de todo site.
+FUMS = st.components.v2.component(
+    "fums",
+    html="<span></span>",
+    js="""export default ({ data }) => {
+      const contar = () => window.fums("trackView", data);
+      if (window.fums) return contar();
+      let s = document.getElementById("fums");
+      if (!s) {
+        s = document.createElement("script");
+        s.id = "fums";
+        s.src = "https://pkg.api.bible/fumsV3.min.js";
+        document.head.append(s);
+      }
+      s.addEventListener("load", contar, { once: true });
+    }""",
+)
+
+
+# Um dia de cache: os termos pedem atualização em até 30 dias e o plano grátis tem 5.000 chamadas por mês.
+@st.cache_data(ttl=86400, max_entries=500, show_spinner="Carregando…")
+def api_bible(caminho, **parametros):
+    r = requests.get(API_BIBLE + caminho, params=parametros, timeout=15,
+                     headers={"api-key": st.secrets["API_BIBLE_KEY"]})
+    r.raise_for_status()  # erro não fica em cache
+    return r.json()
+
+
+def mover(passo):
+    s = st.session_state
+    livro, cap = s.b_livro, s.b_capitulo + passo
+    if cap < 1:
+        livro -= 1
+        cap = LIVROS[livro][1]
+    elif cap > LIVROS[livro][1]:
+        livro, cap = livro + 1, 1
+    s.b_livro, s.b_capitulo = livro, cap
+
+
+def aba_biblia():
+    if "API_BIBLE_KEY" not in st.secrets:
+        st.info("Para ler o texto aqui, cadastre API_BIBLE_KEY em Settings > Secrets.")
+        return
+    try:
+        versoes = api_bible("/bibles", language="por", **{"include-full-details": "true"})["data"]
+        if not versoes:
+            st.info("Sua chave ainda não tem nenhuma versão em português. Escolha as versões no painel da API.Bible.")
+            return
+        sigla = lambda v: v.get("abbreviationLocal") or v["abbreviation"]
+        ordem = lambda v: PREFERIDAS.index(sigla(v)) if sigla(v) in PREFERIDAS else len(PREFERIDAS)
+        por_id = {v["id"]: v for v in sorted(versoes, key=ordem)}
+        versao = st.selectbox("Versão", list(por_id), key="b_versao",
+                              format_func=lambda i: f"{sigla(por_id[i])} · {por_id[i].get('nameLocal') or por_id[i]['name']}")
+        a, b = st.columns([2, 1])
+        livro = a.selectbox("Livro", list(LIVROS), format_func=lambda n: LIVROS[n][0], key="b_livro")
+        total = LIVROS[livro][1]
+        if st.session_state.get("b_capitulo", 1) > total:
+            st.session_state.b_capitulo = 1
+        cap = b.selectbox("Capítulo", range(1, total + 1), key="b_capitulo")
+        resposta = api_bible(f"/bibles/{versao}/chapters/{LIVROS[livro][2]}.{cap}",
+                             **{"content-type": "text", "include-verse-numbers": "true", "include-titles": "true"})
+        dados = resposta["data"]
+        st.subheader(f"{LIVROS[livro][0]} {cap}")
+        st.html(f'<div class="escritura">{html.escape(dados["content"].strip())}</div>')
+        if token := resposta.get("meta", {}).get("fumsToken"):
+            FUMS(data=token, key="fums")
+        esq, dir_ = st.columns(2)
+        esq.button("Anterior", icon=":material/chevron_left:", on_click=mover, args=(-1,),
+                   disabled=livro == 1 and cap == 1, width="stretch")
+        dir_.button("Próximo", icon=":material/chevron_right:", on_click=mover, args=(1,),
+                    disabled=livro == 66 and cap == total, width="stretch")
+        st.caption(f"{sigla(por_id[versao])} © {dados.get('copyright', '')}")
+        st.markdown("Texto fornecido por [API.Bible](https://api.bible)")
+        with st.expander("Direitos autorais"):
+            st.text(por_id[versao].get("copyright") or dados.get("copyright", ""))
+            st.markdown(por_id[versao].get("info") or "", unsafe_allow_html=False)
+    except (requests.RequestException, KeyError, ValueError) as erro:
+        codigo = getattr(getattr(erro, "response", None), "status_code", None)
+        st.warning("A API.Bible recusou a chave ou a versão. Confira API_BIBLE_KEY e as versões no painel."
+                   if codigo in (401, 403) else "Não foi possível carregar o texto agora. Tente de novo em instantes.")
+
+
 def limpar():
     s = st.session_state
     s.editando = None
@@ -469,15 +555,22 @@ if st.session_state.get("dono") != email:
     st.session_state.notas = todos("anotacoes", email, "criado_em", "id")
     st.session_state.dono = email
     limpar()
+# Mantém a posição na Bíblia mesmo quando outra aba está aberta.
+for campo in ("b_versao", "b_livro", "b_capitulo"):
+    if campo in st.session_state:
+        st.session_state[campo] = st.session_state[campo]
 # Mantém os valores do formulário mesmo quando a outra aba está aberta.
 for campo in CAMPOS:
     st.session_state[f"f_{campo}"] = st.session_state[f"f_{campo}"]
 
-inicio, leitura, notas = st.tabs([":material/home: Progresso", ABA_LEITURA, ":material/edit_note: Anotações"], key="abas", on_change="rerun")
+inicio, biblia, leitura, notas = st.tabs([":material/home: Progresso", ":material/auto_stories: Bíblia", ABA_LEITURA, ":material/edit_note: Anotações"], key="abas", on_change="rerun")
 with inicio:
     aba_estante()
     st.caption(email)
     st.button("Sair", icon=":material/logout:", on_click=st.logout)
+with biblia:
+    if biblia.open:  # só consulta a API com a aba aberta
+        aba_biblia()
 with leitura:
     aba_leitura(email)
 with notas:

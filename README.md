@@ -7,6 +7,7 @@ App Streamlit para marcar capítulos lidos e guardar anotações e destaques. Lo
 ```toml
 SUPABASE_URL = "https://jndtwxvqlofsvqigjvch.supabase.co"
 SUPABASE_SECRET_KEY = "sb_secret_..."
+API_BIBLE_KEY = "..."  # opcional: texto bíblico (api.bible, uso não comercial)
 
 [auth]
 redirect_uri = "https://SEU-APP.streamlit.app/oauth2callback"
