@@ -25,7 +25,7 @@ for grupo, lista in GRUPOS.items():
         LIVROS[len(LIVROS) + 1] = (nome, int(total), sigla)
         DO_GRUPO.setdefault(grupo, []).append(len(LIVROS))
 TOTAL = sum(t for _, t, _ in LIVROS.values())
-CORES = {"amarelo": "🟡", "verde": "🟢", "azul": "🔵", "rosa": "🩷"}
+CORES = {"amarelo": "🟡", "verde": "🟢", "azul": "🔵", "laranja": "🟠", "rosa": "🩷", "nenhuma": "📝"}
 # Estante: 4 prateleiras; cada seção é (rótulo, primeiro livro, último livro, cor da lombada).
 ESTANTE = [  # cores simbólicas, escolhidas pelo tipo de escrita
     [("Pentateuco", 1, 5, "#47687f"), ("Históricos", 6, 17, "#7a4a24"), ("Poéticos", 18, 22, "#a87b0c")],
@@ -64,7 +64,14 @@ h1.capa{text-align:center;font:700 40px/1.2 Georgia,Gelasio,serif !important;pad
 h1.capa::after, [data-testid="stHeading"] h3::after{content:"";display:block;width:64px;height:3px;background:#B99470;margin:10px auto 0}
 [data-testid="stHeading"] h3{text-align:center}
 [class*="st-key-verso"] *, [class*="st-key-f_texto"] textarea{font-family:Georgia,Gelasio,serif !important;font-size:1.1rem !important;font-style:italic}
-.escritura{white-space:pre-wrap;font:1.15rem/1.8 Georgia,Gelasio,serif}
+.seq{background:#FFFDF8;border:1px solid #E6D5B8;border-radius:22px;padding:16px;text-align:center}
+.seq b{display:block;text-align:left}
+.seq strong{display:block;font-size:56px;line-height:1.3}
+.semana{display:flex;justify-content:center;gap:12px;font-size:12px;color:#6f655c}
+.semana i{display:block;width:32px;height:32px;line-height:32px;border-radius:50%;background:#E6D5B8;margin-bottom:4px;font-style:normal;font-weight:700}
+.semana .lido i{background:#6B4A32;color:#F5F1E8}
+.semana .hoje{font-weight:700;color:#1F1A17}
+.seq p{margin:10px 0 0}
 [data-testid="stBaseButton-pillsActive"]{background:#6B4A32 !important;border-color:#6B4A32 !important}
 [data-testid="stBaseButton-pillsActive"] *{color:#F5F1E8 !important}
 /* abas viram menu: lateral no computador, embaixo no celular */
@@ -145,6 +152,49 @@ def faixas(numeros):
     return ", ".join(str(a) if a == b else f"{a}-{b}" for a, b in blocos)
 
 
+def ler_versos(texto):
+    """Inverso de faixas: "1-3, 5" -> {1, 2, 3, 5}. Ignora o que não for número."""
+    versos = set()
+    for parte in texto.replace(" ", "").split(","):
+        a, _, b = parte.partition("-")
+        if a.isdigit():
+            fim = int(b) if b.isdigit() else int(a)
+            versos.update(range(int(a), min(fim, int(a) + 200) + 1))
+    return versos
+
+
+def hoje():
+    return dt.datetime.now(ZoneInfo("America/Sao_Paulo")).date()
+
+
+def registrar_dia(email, dia):
+    banco().table("dias").upsert({"email": email, "dia": dia}).execute()
+    st.session_state.dias.add(dia)
+
+
+def sequencia(dias, ate):
+    """Dias seguidos com leitura; hoje ainda sem leitura não quebra a sequência."""
+    dia = ate if ate.isoformat() in dias else ate - dt.timedelta(1)
+    n = 0
+    while dia.isoformat() in dias:
+        n, dia = n + 1, dia - dt.timedelta(1)
+    return n
+
+
+def cartao_sequencia():
+    dias, agora = st.session_state.dias, hoje()
+    domingo = agora - dt.timedelta((agora.weekday() + 1) % 7)
+    semana = ""
+    for i, nome in enumerate(["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"]):
+        dia = domingo + dt.timedelta(i)
+        lido = dia.isoformat() in dias
+        classe = ("lido" if lido else "") + (" hoje" if dia == agora else "")
+        semana += f'<div class="{classe}"><i title="{"Lido" if lido else "Sem leitura"}">{"✓" if lido else ""}</i>{nome}</div>'
+    ano = sum(d.startswith(str(agora.year)) for d in dias)
+    st.html(f'<div class="seq"><b>⚡ Sequência de leitura</b><strong>{sequencia(dias, agora)}</strong>'
+            f'<div class="semana">{semana}</div><p>{ano} dia(s) de leitura neste ano</p></div>')
+
+
 def marcar(livro, email):
     lidos = st.session_state.lidos
     agora = set(st.session_state[f"livro{livro}"])
@@ -155,9 +205,15 @@ def marcar(livro, email):
     if novos:
         tabela.upsert([{"email": email, "livro": livro, "capitulo": c, "lido_em": dia} for c in novos]).execute()
         lidos.update({(livro, c): dia for c in novos})
+        registrar_dia(email, dia)
     for c in antes - agora:
         banco().table("leituras").delete().eq("email", email).eq("livro", livro).eq("capitulo", c).execute()
-        st.toast(f"Desmarcado: {LIVROS[livro][0]} {c} (lido em {data_br(lidos.pop((livro, c)))})")
+        quando = lidos.pop((livro, c))
+        st.toast(f"Desmarcado: {LIVROS[livro][0]} {c} (lido em {data_br(quando)})")
+        # shortcut: releitura não guarda capítulo, então esse dia pode sair aqui; registrar releituras se isso incomodar
+        if quando not in lidos.values():  # desfaz o dia marcado por engano
+            banco().table("dias").delete().eq("email", email).eq("dia", quando).execute()
+            st.session_state.dias.discard(quando)
 
 
 def concluidos(lidos):
@@ -283,6 +339,7 @@ def abrir_livro():
 
 
 def aba_estante():
+    cartao_sequencia()
     lidos = st.session_state.lidos
     feitos = concluidos(lidos)
     ESTANTE_CLICAVEL(data=estante(feitos), key="estante", on_livro_change=abrir_livro)
@@ -347,8 +404,7 @@ def lista_de_livros(email):
 
 def aba_leitura(email):
     lidos = st.session_state.lidos
-    hoje = dt.datetime.now(ZoneInfo("America/Sao_Paulo")).date()
-    dia = st.date_input("Li no dia", value=hoje, max_value=hoje, format="DD/MM/YYYY", key="dia")
+    dia = st.date_input("Li no dia", value=hoje(), max_value=hoje(), format="DD/MM/YYYY", key="dia")
     resumo = st.empty()
     with st.expander("Diário de leitura"):
         dias = {}
@@ -366,10 +422,8 @@ def buscar_texto():
         r = requests.get(f"https://bible-api.com/data/arc1911/{LIVROS[s.f_livro][2]}/{s.f_capitulo}", timeout=10)
         r.raise_for_status()
         versos = r.json()["verses"]
-        partes = s.f_versiculos.replace(" ", "").split("-")
-        if partes[0].isdigit():
-            fim = int(partes[-1]) if partes[-1].isdigit() else int(partes[0])
-            versos = [v for v in versos if int(partes[0]) <= v["verse"] <= fim]
+        if pedidos := ler_versos(s.f_versiculos):
+            versos = [v for v in versos if v["verse"] in pedidos]
         s.f_texto = " ".join(f"{v['verse']} {v['text'].strip()}" for v in versos)[:5000]
     except (requests.RequestException, KeyError, ValueError):
         st.toast("Texto indisponível. Digite ou cole o versículo.")
@@ -396,6 +450,152 @@ FUMS = st.components.v2.component(
 )
 
 
+# o parâmetro css= do componente não chegou à página (Streamlit 1.69), por isso o estilo vai nos dados
+CSS_LEITOR = """
+.texto{font:1.2rem/2 Georgia,Gelasio,serif;color:#1F1A17;padding-bottom:8px}
+h2{text-align:center;font-size:2.2rem;margin:.2em 0 .6em}
+h4{font-size:1.2rem;margin:1.2em 0 .4em}
+p{margin:0 0 .3em;text-indent:1.4em} p.m,p.nb{text-indent:0} p[class^=q]{text-indent:0;padding-left:1.4em} p.q2{padding-left:2.8em}
+sup{font-size:.62em;color:#8a7d70;margin-right:.25em}
+span[data-v]{cursor:pointer;-webkit-box-decoration-break:clone;box-decoration-break:clone}
+.amarelo{background:#fff176}.verde{background:#b9f6a5}.azul{background:#a6e6fa}.laranja{background:#ffd394}.rosa{background:#ffc4ec}
+.sel{text-decoration:underline dotted #6B4A32 2px;text-underline-offset:6px}
+.folha{position:fixed;left:50%;transform:translateX(-50%);bottom:16px;width:min(440px,calc(100vw - 16px));box-sizing:border-box;
+  background:#FFFDF8;border:1px solid #E6D5B8;border-radius:22px;box-shadow:0 8px 30px rgba(60,35,10,.3);padding:14px;z-index:999991;font:14px Gelasio,Georgia,serif}
+.folha[hidden],.folha [hidden]{display:none}
+.linha{display:flex;gap:8px;justify-content:space-between;align-items:center;margin-top:10px}
+button{font:inherit;color:#1F1A17;background:#EFE7D8;border:0;border-radius:14px;padding:10px;cursor:pointer;flex:1}
+button.cor{flex:none;width:42px;height:42px;border-radius:50%;border:2px solid #0002}
+button.x{flex:none;background:none;font-size:18px;padding:0 6px}
+textarea{width:100%;box-sizing:border-box;margin-top:10px;font:16px Georgia,serif;border:1px solid #E6D5B8;border-radius:12px;padding:8px}
+@media (max-width:800px){.folha{bottom:88px}}"""
+
+LEITOR = st.components.v2.component(
+    "leitor",
+    html="<div></div>",
+    js="""export default ({ data, parentElement, setTriggerValue }) => {
+  const raiz = parentElement.querySelector("div");
+  const novo = (tag, texto, classe) => { const e = document.createElement(tag); if (texto) e.textContent = texto; if (classe) e.className = classe; return e; };
+  const texto = novo("div", "", "texto"), sel = new Set();
+  texto.append(novo("h2", data.titulo));
+
+  // Copia só o texto e os números: nenhum HTML da API entra direto na página.
+  let verso = 0;
+  const origem = new DOMParser().parseFromString(data.html, "text/html");
+  for (const par of origem.body.querySelectorAll("p")) {
+    const titulo = /^(ms\\d?|mr|s\\d?|sr|r|sp|d|mt\\d?)$/.test(par.className);
+    const p = novo(titulo ? "h4" : "p", "", par.className);
+    const andar = (no) => {
+      if (no.nodeType === 3) {
+        if (titulo || !verso) return p.append(no.textContent);
+        const s = novo("span", no.textContent); s.dataset.v = verso; p.append(s);
+      } else if (no.classList.contains("v")) {
+        verso = parseInt(no.dataset.number || no.textContent, 10);
+        const n = novo("sup", no.textContent); p.append(n);
+      } else no.childNodes.forEach(andar);
+    };
+    par.childNodes.forEach(andar);
+    texto.append(p);
+  }
+
+  const spans = [...texto.querySelectorAll("span[data-v]")];
+  const doVerso = (v) => spans.filter((s) => +s.dataset.v === v);
+  for (const nota of data.notas) for (const v of nota.versos) {
+    if (nota.cor !== "nenhuma") doVerso(v).forEach((s) => { s.classList.remove("amarelo", "verde", "azul", "laranja", "rosa"); s.classList.add(nota.cor); });
+  }
+  for (const nota of data.notas) if (nota.nota) {
+    const fim = doVerso(Math.max(...nota.versos)).pop();
+    if (fim) { const m = novo("sup", " 💬"); m.title = nota.nota; fim.after(m); }
+  }
+
+  const folha = novo("div", "", "folha"); folha.hidden = true;
+  const ref = novo("strong"), fechar = novo("button", "✕", "x"), topo = novo("div", "", "linha");
+  fechar.setAttribute("aria-label", "Fechar");
+  topo.append(ref, fechar);
+  const cores = novo("div", "", "linha");
+  for (const cor of ["amarelo", "verde", "azul", "laranja", "rosa"]) {
+    const b = novo("button", "", "cor " + cor); b.setAttribute("aria-label", "Destacar em " + cor);
+    b.onclick = () => enviar({ acao: "cor", cor }); cores.append(b);
+  }
+  const acoes = novo("div", "", "linha"), bNota = novo("button", "📝 Nota"), bCopiar = novo("button", "⧉ Copiar"), bTirar = novo("button", "Tirar cor");
+  acoes.append(bNota, bCopiar, bTirar);
+  const area = novo("textarea"), salvar = novo("button", "Salvar nota"), linhaSalvar = novo("div", "", "linha");
+  area.rows = 3; area.maxLength = 10000; area.setAttribute("aria-label", "Minha anotação");
+  linhaSalvar.append(salvar); area.hidden = linhaSalvar.hidden = true;
+  folha.append(topo, cores, acoes, area, linhaSalvar);
+
+  const versos = () => [...sel].sort((a, b) => a - b);
+  const faixas = (l) => l.reduce((r, v) => { const u = r[r.length - 1]; if (u && v === u[1] + 1) u[1] = v; else r.push([v, v]); return r; }, [])
+    .map(([a, b]) => (a === b ? a : a + "-" + b)).join(", ");
+  const referencia = () => `${data.titulo}:${faixas(versos())} ${data.versao}`;
+  const mesma = () => data.notas.find((n) => n.nota && n.versos.join() === versos().join());
+  const enviar = (dados) => setTriggerValue("acao", { ...dados, versos: versos() });
+  const atualizar = () => {
+    spans.forEach((s) => s.classList.toggle("sel", sel.has(+s.dataset.v)));
+    folha.hidden = !sel.size; area.hidden = linhaSalvar.hidden = true;
+    if (sel.size) ref.textContent = referencia();
+  };
+  spans.forEach((s) => (s.onclick = () => { const v = +s.dataset.v; sel.has(v) ? sel.delete(v) : sel.add(v); atualizar(); }));
+  fechar.onclick = () => { sel.clear(); atualizar(); };
+  bTirar.onclick = () => enviar({ acao: "tirar" });
+  bNota.onclick = () => { area.hidden = linhaSalvar.hidden = false; area.value = mesma()?.nota || ""; area.focus(); };
+  salvar.onclick = () => enviar({ acao: "nota", nota: area.value });
+  bCopiar.onclick = async () => {
+    const corpo = versos().map((v) => doVerso(v).map((s, i, l) => (i && s.parentElement !== l[i - 1].parentElement ? " " : "") + s.textContent).join("").trim()).join(" ");
+    await navigator.clipboard.writeText(`${corpo} (${referencia()})`);
+    bCopiar.textContent = "✓ Copiado";
+  };
+  raiz.replaceChildren(novo("style", data.css), texto, folha);
+}""",
+)
+
+
+def notas_do_capitulo(livro, cap):
+    return [n for n in st.session_state.notas if n["livro"] == livro and n["capitulo"] == cap]
+
+
+def agir(email, livro, cap):
+    """Grava o destaque ou a anotação pedida no leitor. O texto bíblico não é guardado (termos da API)."""
+    pedido = st.session_state.leitor.acao
+    versos = {v for v in pedido.get("versos", []) if isinstance(v, int) and 0 < v <= 200}
+    acao, cor = pedido.get("acao"), pedido.get("cor")
+    if not versos or acao not in ("cor", "tirar", "nota") or (acao == "cor" and cor not in CORES):
+        return
+    tabela = lambda: banco().table("anotacoes")
+    base = {"email": email, "livro": livro, "capitulo": cap, "versiculos": faixas(versos), "texto": ""}
+    if acao == "nota":
+        nota = str(pedido.get("nota", ""))[:10000]
+        antiga = next((n for n in notas_do_capitulo(livro, cap) if n["nota"] and ler_versos(n["versiculos"]) == versos), None)
+        if antiga:
+            tabela().update({"nota": nota}).eq("id", antiga["id"]).eq("email", email).execute()
+        elif nota.strip():
+            tabela().insert(base | {"nota": nota, "cor": "nenhuma"}).execute()
+    else:
+        for n in notas_do_capitulo(livro, cap):
+            antes = ler_versos(n["versiculos"])
+            if not antes & versos or n["cor"] == "nenhuma":
+                continue
+            if n["nota"] or n["texto"]:  # nunca apaga o que foi escrito
+                if acao == "tirar":
+                    tabela().update({"cor": "nenhuma"}).eq("id", n["id"]).eq("email", email).execute()
+            elif antes - versos:
+                tabela().update({"versiculos": faixas(antes - versos)}).eq("id", n["id"]).eq("email", email).execute()
+            else:
+                tabela().delete().eq("id", n["id"]).eq("email", email).execute()
+        if acao == "cor":
+            tabela().insert(base | {"nota": "", "cor": cor}).execute()
+    st.session_state.notas = todos("anotacoes", email, "criado_em", "id")
+
+
+def marcar_lido(email, livro, cap):
+    dia = hoje().isoformat()
+    if (livro, cap) not in st.session_state.lidos:
+        banco().table("leituras").upsert([{"email": email, "livro": livro, "capitulo": cap, "lido_em": dia}]).execute()
+        st.session_state.lidos[(livro, cap)] = dia
+    registrar_dia(email, dia)
+    st.toast(f"Leitura de hoje registrada. Sequência: {sequencia(st.session_state.dias, hoje())} dia(s).")
+
+
 # Um dia de cache: os termos pedem atualização em até 30 dias e o plano grátis tem 5.000 chamadas por mês.
 @st.cache_data(ttl=86400, max_entries=500, show_spinner="Carregando…")
 def api_bible(caminho, **parametros):
@@ -416,7 +616,7 @@ def mover(passo):
     s.b_livro, s.b_capitulo = livro, cap
 
 
-def aba_biblia():
+def aba_biblia(email):
     if "API_BIBLE_KEY" not in st.secrets:
         st.info("Para ler o texto aqui, cadastre API_BIBLE_KEY em Settings > Secrets.")
         return
@@ -437,10 +637,16 @@ def aba_biblia():
             st.session_state.b_capitulo = 1
         cap = b.selectbox("Capítulo", range(1, total + 1), key="b_capitulo")
         resposta = api_bible(f"/bibles/{versao}/chapters/{LIVROS[livro][2]}.{cap}",
-                             **{"content-type": "text", "include-verse-numbers": "true", "include-titles": "true"})
+                             **{"content-type": "html", "include-verse-numbers": "true", "include-titles": "true"})
         dados = resposta["data"]
-        st.subheader(f"{LIVROS[livro][0]} {cap}")
-        st.html(f'<div class="escritura">{html.escape(dados["content"].strip())}</div>')
+        notas = [{"versos": sorted(ler_versos(n["versiculos"])), "cor": n["cor"], "nota": n["nota"]}
+                 for n in reversed(notas_do_capitulo(livro, cap)) if ler_versos(n["versiculos"])]
+        LEITOR(data={"css": CSS_LEITOR, "html": dados["content"], "titulo": f"{LIVROS[livro][0]} {cap}", "versao": sigla(por_id[versao]), "notas": notas},
+               key="leitor", on_acao_change=lambda: agir(email, livro, cap))
+        st.caption("Toque nos versículos para destacar, anotar ou copiar.")
+        ja = st.session_state.lidos.get((livro, cap)) == hoje().isoformat()
+        st.button("Lido hoje" if ja else "Marcar capítulo como lido", icon=":material/check_circle:", type="primary",
+                  on_click=marcar_lido, args=(email, livro, cap), disabled=ja, width="stretch")
         if token := resposta.get("meta", {}).get("fumsToken"):
             FUMS(data=token, key="fums")
         esq, dir_ = st.columns(2)
@@ -500,11 +706,11 @@ def aba_notas(email):
     a, b, c = st.columns([3, 1, 2])
     a.selectbox("Livro", list(LIVROS), format_func=lambda n: LIVROS[n][0], key="f_livro")
     b.number_input("Capítulo", 1, 150, key="f_capitulo")
-    c.text_input("Versículos", placeholder="16 ou 1-3", max_chars=30, key="f_versiculos")
+    c.text_input("Versículos", placeholder="16 ou 1-3", max_chars=1000, key="f_versiculos")
     st.button("Buscar texto", icon=":material/search:", on_click=buscar_texto)
     st.text_area("Texto do versículo ou destaque", max_chars=5000, key="f_texto")
     st.text_area("Minha anotação", max_chars=10000, key="f_nota")
-    st.radio("Cor do destaque", list(CORES), format_func=lambda k: f"{CORES[k]} {k}", horizontal=True, key="f_cor")
+    st.radio("Cor do destaque", list(CORES), format_func=lambda k: f"{CORES[k]} {'sem cor' if k == 'nenhuma' else k}", horizontal=True, key="f_cor")
     d, e = st.columns(2)
     d.button("Salvar", icon=":material/bookmark:", type="primary", on_click=salvar, args=(email,), width="stretch")
     e.button("Limpar", icon=":material/close:", on_click=limpar, width="stretch")
@@ -553,6 +759,7 @@ email = st.user.email.lower()
 if st.session_state.get("dono") != email:
     st.session_state.lidos = {(r["livro"], r["capitulo"]): r["lido_em"] for r in todos("leituras", email, "livro", "capitulo")}
     st.session_state.notas = todos("anotacoes", email, "criado_em", "id")
+    st.session_state.dias = {r["dia"] for r in todos("dias", email, "dia")}
     st.session_state.dono = email
     limpar()
 # Mantém a posição na Bíblia mesmo quando outra aba está aberta.
@@ -570,7 +777,7 @@ with inicio:
     st.button("Sair", icon=":material/logout:", on_click=st.logout)
 with biblia:
     if biblia.open:  # só consulta a API com a aba aberta
-        aba_biblia()
+        aba_biblia(email)
 with leitura:
     aba_leitura(email)
 with notas:
