@@ -632,6 +632,79 @@ def mover(passo):
     s.b_livro, s.b_capitulo = livro, cap
 
 
+# menu de livro e capítulo: busca que filtra enquanto se digita e a grade de capítulos de cada livro
+SELETOR = st.components.v2.component(
+    "seletor",
+    html="<div></div>",
+    js="""export default ({ data, parentElement, setTriggerValue }) => {
+  const raiz = parentElement.querySelector("div");
+  const novo = (tag, texto, classe) => { const e = document.createElement(tag); if (texto) e.textContent = texto; if (classe) e.className = classe; return e; };
+  const limpo = (t) => t.normalize("NFD").replace(/\\p{M}/gu, "").toLowerCase().trim();
+  const estilo = novo("style", `button,input{font:16px Gelasio,Georgia,serif;color:#1F1A17}
+button{cursor:pointer;background:#EFE7D8;border:0;border-radius:12px}
+.abrir{width:100%;padding:11px;border-radius:999px;font-weight:700}
+.painel{position:fixed;left:50%;transform:translateX(-50%);top:64px;bottom:16px;width:min(470px,calc(100vw - 16px));box-sizing:border-box;
+  display:flex;flex-direction:column;gap:10px;background:#FFFDF8;border:1px solid #E6D5B8;border-radius:22px;box-shadow:0 8px 30px rgba(60,35,10,.3);padding:14px;z-index:999992}
+.painel[hidden],[hidden]{display:none}
+.topo{display:flex;gap:8px}
+input{flex:1;min-width:0;padding:10px 16px;border:1px solid #E6D5B8;border-radius:999px;background:#fff}
+.x{background:none;font-size:18px;padding:0 8px}
+.lista{overflow-y:auto;overscroll-behavior:contain}
+h4{margin:14px 0 8px;font:700 1.15rem Gelasio,Georgia,serif;color:#1F1A17} section:first-child h4{margin-top:0}
+.grade{display:grid;grid-template-columns:repeat(auto-fill,minmax(44px,1fr));gap:6px}
+.grade button{height:44px;font-weight:700} .grade .atual{background:#6B4A32;color:#F5F1E8}
+@media (max-width:800px){.painel{bottom:88px}}`);
+  const abrir = novo("button", `${data.livros[data.livro - 1][0]} ${data.cap}  ▾`, "abrir");
+  const painel = novo("div", "", "painel"), topo = novo("div", "", "topo"), busca = novo("input"), fechar = novo("button", "✕", "x");
+  const lista = novo("div", "", "lista"), vazio = novo("p", "Nenhum livro com esse nome.");
+  painel.hidden = true; painel.setAttribute("role", "dialog"); painel.setAttribute("aria-label", "Escolher livro e capítulo");
+  busca.placeholder = "Procurar livro"; busca.setAttribute("aria-label", "Procurar livro");
+  fechar.setAttribute("aria-label", "Fechar");
+  const secoes = data.livros.map(([nome, total], i) => {
+    const secao = novo("section"), grade = novo("div", "", "grade");
+    for (let c = 1; c <= total; c++) {
+      const b = novo("button", c, i + 1 === data.livro && c === data.cap ? "atual" : "");
+      b.setAttribute("aria-label", `${nome} ${c}`);
+      b.onclick = () => { painel.hidden = true; setTriggerValue("ir", { livro: i + 1, cap: c }); };
+      grade.append(b);
+    }
+    secao.append(novo("h4", nome), grade);
+    lista.append(secao);
+    return [limpo(nome), secao];
+  });
+  lista.append(vazio);
+  const filtrar = () => {
+    const q = limpo(busca.value);
+    // começo do nome, com ou sem o número: "jo" acha Jó, João e 1 João
+    for (const [nome, secao] of secoes) secao.hidden = !(nome.startsWith(q) || nome.replace(/^\\d /, "").startsWith(q));
+    vazio.hidden = secoes.some(([, secao]) => !secao.hidden);
+    lista.scrollTop = 0;
+  };
+  const ver = (aberto) => {
+    painel.hidden = !aberto; abrir.setAttribute("aria-expanded", aberto);
+    if (!aberto) return;
+    busca.value = ""; filtrar();
+    lista.scrollTop = secoes[data.livro - 1][1].offsetTop - lista.offsetTop;
+  };
+  abrir.onclick = () => ver(painel.hidden);
+  fechar.onclick = () => ver(false);
+  busca.oninput = filtrar;
+  busca.onkeydown = (e) => { if (e.key === "Enter") secoes.find(([, secao]) => !secao.hidden)?.[1].querySelector("button").click(); };
+  painel.onkeydown = (e) => { if (e.key === "Escape") { ver(false); abrir.focus(); } };
+  topo.append(busca, fechar); painel.append(topo, lista);
+  raiz.replaceChildren(estilo, abrir, painel);
+  ver(false);
+}""",
+)
+
+
+def escolher():
+    pedido = st.session_state.seletor.ir
+    livro, cap = pedido.get("livro"), pedido.get("cap")
+    if livro in LIVROS and isinstance(cap, int) and 0 < cap <= LIVROS[livro][1]:
+        st.session_state.b_livro, st.session_state.b_capitulo = livro, cap
+
+
 def sigla(versao):
     return versao.get("abbreviationLocal") or versao["abbreviation"]
 
@@ -709,12 +782,10 @@ def aba_biblia(email):
         por_id = {v["id"]: v for v in sorted(versoes, key=ordem)}
         versao = st.selectbox("Versão", list(por_id), key="b_versao",
                               format_func=lambda i: f"{sigla(por_id[i])} · {por_id[i].get('nameLocal') or por_id[i]['name']}")
-        a, b = st.columns([2, 1])
-        livro = a.selectbox("Livro", list(LIVROS), format_func=lambda n: LIVROS[n][0], key="b_livro")
+        livro, cap = st.session_state.setdefault("b_livro", 1), st.session_state.setdefault("b_capitulo", 1)
         total = LIVROS[livro][1]
-        if st.session_state.get("b_capitulo", 1) > total:
-            st.session_state.b_capitulo = 1
-        cap = b.selectbox("Capítulo", range(1, total + 1), key="b_capitulo")
+        SELETOR(data={"livros": [v[:2] for v in LIVROS.values()], "livro": livro, "cap": cap},
+                key="seletor", on_ir_change=escolher)
         resposta = capitulo_html(versao, livro, cap)
         dados = resposta["data"]
         notas = [{"versos": sorted(ler_versos(n["versiculos"])), "cor": n["cor"], "nota": n["nota"]}
