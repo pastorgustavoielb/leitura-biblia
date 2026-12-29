@@ -694,6 +694,11 @@ h4{margin:14px 0 8px;font:700 1.15rem Gelasio,Georgia,serif;color:#1F1A17} secti
   topo.append(busca, fechar); painel.append(topo, lista);
   raiz.replaceChildren(estilo, abrir, painel);
   ver(false);
+  // toque fora do menu fecha; composedPath enxerga dentro do shadow DOM
+  document.removeEventListener("pointerdown", raiz.fora);
+  raiz.fora = (e) => { const p = e.composedPath(); if (!p.includes(painel) && !p.includes(abrir)) ver(false); };
+  document.addEventListener("pointerdown", raiz.fora);
+  return () => document.removeEventListener("pointerdown", raiz.fora);
 }""",
 )
 
