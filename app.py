@@ -66,6 +66,7 @@ h1.capa{text-align:center;font:700 40px/1.2 Georgia,Gelasio,serif !important;pad
 h1.capa::after, [data-testid="stHeading"] h3::after{content:"";display:block;width:64px;height:3px;background:#B99470;margin:10px auto 0}
 [data-testid="stHeading"] h3{text-align:center}
 [class*="st-key-verso"] *, [class*="st-key-f_texto"] textarea{font-family:Georgia,Gelasio,serif !important;font-size:1.1rem !important;font-style:italic}
+.st-key-seletor{position:sticky;top:3.75rem;z-index:100;background:#F5F1E8;padding:8px 0}
 .seq{background:#FFFDF8;border:1px solid #E6D5B8;border-radius:22px;padding:16px;text-align:center}
 .seq b{display:block;text-align:left}
 .seq strong{display:block;font-size:56px;line-height:1.3}
@@ -391,7 +392,7 @@ def lista_de_livros(email):
             continue
         visiveis = [
             n for n in livros
-            if busca in sem_acento(LIVROS[n][0])
+            if busca.replace(" ", "") in sem_acento(LIVROS[n][0]).replace(" ", "")
             and {"Todos": True, "Em andamento": 0 < feitos[n] < LIVROS[n][1],
                  "Não iniciados": feitos[n] == 0, "Concluídos": feitos[n] == LIVROS[n][1]}[situacao]
         ]
@@ -674,9 +675,12 @@ h4{margin:14px 0 8px;font:700 1.15rem Gelasio,Georgia,serif;color:#1F1A17} secti
   });
   lista.append(vazio);
   const filtrar = () => {
-    const q = limpo(busca.value);
+    const q = limpo(busca.value).replace(/ /g, "");
     // começo do nome, com ou sem o número: "jo" acha Jó, João e 1 João
-    for (const [nome, secao] of secoes) secao.hidden = !(nome.startsWith(q) || nome.replace(/^\\d /, "").startsWith(q));
+    for (const [nome, secao] of secoes) {
+      const junto = nome.replace(/ /g, "");  // "1reis" acha "1 Reis"
+      secao.hidden = !(junto.startsWith(q) || junto.replace(/^[0-9]/, "").startsWith(q));
+    }
     vazio.hidden = secoes.some(([, secao]) => !secao.hidden);
     lista.scrollTop = 0;
   };
