@@ -560,6 +560,12 @@ LEITOR = st.components.v2.component(
   };
   bComparar.onclick = () => { enviar({ acao: "comparar" }); sel.clear(); atualizar(); };
   raiz.replaceChildren(novo("style", data.css), texto, folha);
+  // trocou de capítulo: volta ao começo dele (a margem deixa livre a barra fixa)
+  if (window.capituloAberto && window.capituloAberto !== data.titulo) {
+    raiz.style.scrollMarginTop = "140px";
+    setTimeout(() => raiz.scrollIntoView(), 50);
+  }
+  window.capituloAberto = data.titulo;
 }""",
 )
 
