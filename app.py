@@ -615,8 +615,11 @@ def marcar_lido(email, livro, cap):
     if (livro, cap) not in st.session_state.lidos:
         banco().table("leituras").upsert([{"email": email, "livro": livro, "capitulo": cap, "lido_em": dia}]).execute()
         st.session_state.lidos[(livro, cap)] = dia
+    primeira_do_dia = dia not in st.session_state.dias
     registrar_dia(email, dia)
-    st.toast(f"Leitura de hoje registrada. Sequência: {sequencia(st.session_state.dias, hoje())} dia(s).")
+    st.session_state.setdefault("marcados", set()).add((livro, cap, dia))  # releitura também vira "Lido hoje"
+    if primeira_do_dia:
+        st.toast(f"Leitura de hoje registrada. Sequência: {sequencia(st.session_state.dias, hoje())} dia(s).")
 
 
 # Um dia de cache: os termos pedem atualização em até 30 dias e o plano grátis tem 5.000 chamadas por mês.
@@ -811,7 +814,8 @@ def aba_biblia(email):
             st.session_state.pop("c_versao", None)
             comparar(por_id, versao, livro, cap, pedido)
         st.caption("Toque nos versículos para destacar, anotar, comparar ou compartilhar.")
-        ja = st.session_state.lidos.get((livro, cap)) == hoje().isoformat()
+        dia = hoje().isoformat()
+        ja = st.session_state.lidos.get((livro, cap)) == dia or (livro, cap, dia) in st.session_state.get("marcados", ())
         st.button("Lido hoje" if ja else "Marcar capítulo como lido", icon=":material/check_circle:", type="primary",
                   on_click=marcar_lido, args=(email, livro, cap), disabled=ja, width="stretch")
         if token := resposta.get("meta", {}).get("fumsToken"):
